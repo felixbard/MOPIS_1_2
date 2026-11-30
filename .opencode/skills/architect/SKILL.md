@@ -1,20 +1,22 @@
 ---
 name: architect
-description: Design system architecture, UML class structure, and YAML schemas for Variant 1 (inheritance only).
+description: Design system architecture, UML class structure, and YAML schemas for Task 3-1-2 (interacting processes, links, linked-process predicates, and event-driven transitions).
 ---
 
 # Instructions
-1. Read `docs/task_3-1-1.md` (Section 2, Section 3 Variant 1, Section 5).
-2. Design domain model for Variant 1 using **parameter inheritance** (`parent` in `classes.yaml`):
-   - Base class `item` ("Изделие") with common parameters (e.g., `designation`, `mass` with `min`/`max`, and a `default` value).
-   - Subclass `component` ("Комплектующее изделие", `parent: item`) inheriting base parameters, overriding a parameter range (e.g., `mass`), and adding component-specific parameters (e.g., `is_produced`, `supplier_approved`).
-3. Design process template YAML for Variant 1 ("Включение нового комплектующего в справочник", bound strictly to `class: component`) with all states, actions, roles, and DNF transition conditions (`[[pred1, pred2], [not pred3]]` demonstrating `AND`, `OR`, `not`, `in_range`, and class predicate checking `item`).
-4. Define Java packages and classes based on recommended patterns:
-   - `Type Object`: `ObjectClass`, `Param`, `Obj`, `ClassRegistry`.
-   - `FSM`: `ProcessEngine`, `ProcessInstance`, `StateMachine`, `State`, `Transition`.
-   - `Interpreter`: `Expression`, `Or`, `And`, `Not`, `ParamPredicate`, `ClassPredicate`, `Always`.
-   - `Command & Log`: `ProcessService`, `Command` (`Start`, `Action`), `AuditLog` (`JsonLinesLog`, `MemoryLog`).
-5. Save the complete specification and Mermaid class diagram to `docs/spec.md`.
+1. Read `docs/task_3-1-2.md` and `docs/task_3-1-1.md`, plus the current `docs/spec.md`.
+2. Design the domain model for **at least two interacting processes** (e.g., Order & Customer verification from Section 3 of `task_3-1-2.md`, or extending Variant 1 with a linked counterpart process):
+   - Preserve existing parameter inheritance (`parent` in `classes.yaml`) and `default` vs `null` semantics.
+   - Add directed named `links` (`Map<String, List<String>>`) to `objects.yaml` (e.g., `customer: [company-1]` on order, `orders: [order-1]` on company).
+   - Define linked-process predicates in YAML (`process: <link_name>`, `field: state | last_action`, `operator: '=' | '!='`, `value`, `aggregate: all | any`) integrated into existing DNF conditions alongside parameter predicates and `not`.
+   - Define event emission (`emit: [{event, to}]` on user transitions) and event-driven transitions (`from`, `on_event`, `source`, `to`, optional `condition`) in process templates.
+3. Update Java package/class architecture and Mermaid UML diagrams in `docs/spec.md`:
+   - `Obj`: add `links` storage.
+   - `ProcessInstance`: track `lastAction` (updated ONLY on successful user `action`, cleared/null on `start`, unchanged on rejection/error/event).
+   - `LinkedProcessPredicate` + `Aggregate` Strategy (`AllAggregate`, `AnyAggregate` registered by name).
+   - `EventMessage` & `EventTransition` / extended `Transition` (`action` vs `onEvent`, `sourceLink`, `emittedEvents`).
+   - `ProcessEngine`: synchronous FIFO queue dispatching events sequentially after the source transition commits and before returning control; correlate `commandId` / `eventId` / `correlationId` in `AuditLog`.
+4. Save the complete specification and updated Mermaid class diagram to `docs/spec.md`.
 
 # Constraints
 - **NEVER** create or edit `.java` files or `config/*.yaml` files.
