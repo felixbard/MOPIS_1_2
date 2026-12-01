@@ -1,5 +1,5 @@
 {
-  "$schema": "https://opencode.ai",
+  "$schema": "https://opencode.ai/config.json",
   "update": "disable",
   "share": "disabled",
   "model": "routerai/deepseek/deepseek-v4.1-flash-1017",
@@ -9,7 +9,7 @@
       "env": ["ROUTERAI_API_KEY"],
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": {
-        "baseURL": "https://routerai.ru"
+        "baseURL": "https://routerai.ru/api/v1"
       },
       "models": {
         "deepseek/deepseek-v4.1-flash-1017": {
@@ -49,12 +49,10 @@
     { "action": "read", "resource": "**/*.key", "effect": "deny" },
     { "action": "read", "resource": "**/*.pem", "effect": "deny" },
 
-    // 3. Редактирование файлов — только внутри проекта и не затрагивая конфиги агентов и безопасности
+    // 3. Редактирование файлов — только внутри проекта и не затрагивая конфиги безопасности
     { "action": "edit", "resource": "*", "effect": "allow" },
     { "action": "edit", "resource": ".env*", "effect": "deny" },
     { "action": "edit", "resource": "opencode.jsonc", "effect": "deny" },
-    { "action": "edit", "resource": "AGENTS.md", "effect": "deny" },
-    { "action": "edit", "resource": ".opencode/**", "effect": "deny" },
     { "action": "edit", "resource": "pom.xml", "effect": "ask" },
 
     // 4. Shell-команды (в OpenCode v2 используется action: "shell")
