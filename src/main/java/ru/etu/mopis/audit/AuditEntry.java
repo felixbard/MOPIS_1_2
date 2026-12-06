@@ -1,27 +1,44 @@
 package ru.etu.mopis.audit;
 
+import java.util.List;
+
 import ru.etu.mopis.error.CommandOutcome;
 
 /**
- * Одна запись журнала. Поля и их порядок фиксированы {@code spec.md} §5.5:
- * {@code command}, {@code user}, {@code object}, {@code state_before}, {@code state_after},
- * {@code result}, {@code reason}.
+ * Одна запись журнала. Две разновидности — {@link CommandEntry} и {@link EventEntry}.
  *
- * @param commandType тип команды: {@code start} или {@code action}
- * @param userId      пользователь из команды
- * @param objectId    объект из команды
- * @param actionId    действие (только для {@code action}), иначе {@code null}
- * @param stateBefore состояние до обработки или {@code null}
- * @param stateAfter  состояние после обработки
- * @param result      исход обработки
- * @param reason      причина отказа/ошибки, {@code null} при успехе
+ * <p>Общие методы позволяют единообразно читать журнал (в том числе из {@link MemoryLog}).
+ * Поля, неприменимые к виду записи, равны {@code null}.</p>
  */
-public record AuditEntry(String commandType,
-                         String userId,
-                         String objectId,
-                         String actionId,
-                         String stateBefore,
-                         String stateAfter,
-                         CommandOutcome result,
-                         String reason) {
+public sealed interface AuditEntry permits CommandEntry, EventEntry {
+
+    EntryType entryType();
+
+    /** Тип команды: {@code start}/{@code action} (только у записи команды). */
+    default String commandType() {
+        return null;
+    }
+
+    /** Пользователь (только у записи команды). */
+    default String userId() {
+        return null;
+    }
+
+    default String objectId() {
+        return null;
+    }
+
+    default String actionId() {
+        return null;
+    }
+
+    String stateBefore();
+
+    String stateAfter();
+
+    CommandOutcome result();
+
+    String reason();
+
+    List<String> emittedEventIds();
 }

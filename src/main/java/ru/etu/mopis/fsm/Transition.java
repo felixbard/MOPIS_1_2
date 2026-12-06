@@ -1,49 +1,35 @@
 package ru.etu.mopis.fsm;
 
-import ru.etu.mopis.expr.EvalContext;
+import java.util.List;
+
+import ru.etu.mopis.expr.Always;
 import ru.etu.mopis.expr.Expression;
-import ru.etu.mopis.type.Obj;
 
 /**
- * Переход шаблона: исходное состояние, действие, целевое состояние и условие в ДНФ.
- * Условие компилируется один раз при загрузке; при команде только вычисляется.
+ * Переход шаблона по пользовательскому действию: исходное состояние, действие,
+ * целевое состояние, условие в ДНФ и исходящие события.
  */
-public final class Transition {
+public final class Transition extends TransitionRule {
 
-    private final String sourceId;
     private final String actionId;
-    private final String targetId;
-    private final Expression condition;
 
     public Transition(String sourceId, String actionId, String targetId, Expression condition) {
-        this.sourceId = sourceId;
-        this.actionId = actionId;
-        this.targetId = targetId;
-        this.condition = condition;
+        this(sourceId, actionId, targetId, condition, List.of());
     }
 
-    public String sourceId() {
-        return sourceId;
+    public Transition(String sourceId, String actionId, String targetId, Expression condition,
+                      List<EmitSpec> emissions) {
+        super(sourceId, targetId, condition == null ? new Always() : condition, emissions);
+        this.actionId = actionId;
     }
 
     public String actionId() {
         return actionId;
     }
 
-    public String targetId() {
-        return targetId;
-    }
-
-    public Expression condition() {
-        return condition;
-    }
-
-    public boolean isApplicable(Obj obj, EvalContext ctx) {
-        return condition.eval(obj, ctx);
-    }
-
     @Override
     public String toString() {
-        return sourceId + " --" + actionId + "--> " + targetId + " if " + condition;
+        return sourceId() + " --" + actionId + "--> " + targetId() + " if " + condition()
+                + (emissions().isEmpty() ? "" : " emit " + emissions());
     }
 }

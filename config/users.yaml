@@ -9,6 +9,10 @@ roles:
     title: Отдел материально-технического снабжения
   - id: chief_designer
     title: Главный конструктор
+  - id: manager
+    title: Менеджер по заказам
+  - id: inspector
+    title: Проверяющий заказчика
 
 users:
   - id: ivanov
@@ -26,3 +30,9 @@ users:
   - id: sidorov
     name: Сидоров С. С.
     roles: [chief_designer, omts] # несколько ролей: прав больше
+  - id: morozov
+    name: Морозов М. М.
+    roles: [manager]
+  - id: volkova
+    name: Волкова В. В.
+    roles: [inspector]

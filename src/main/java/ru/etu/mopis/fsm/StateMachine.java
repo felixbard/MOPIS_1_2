@@ -16,6 +16,9 @@ import ru.etu.mopis.user.User;
  * Шаблон процесса (табличный автомат). Общие неизменяемые данные: создаётся один раз
  * при загрузке конфигурации и <b>не хранит</b> текущее состояние — его хранит
  * {@link ProcessInstance}.
+ *
+ * <p>Переходы индексируются двумя таблицами: по паре (состояние, действие) и по паре
+ * (состояние, событие).</p>
  */
 public final class StateMachine {
 
@@ -26,7 +29,9 @@ public final class StateMachine {
     private final Map<String, State> states;
     private final Map<String, ActionDef> actions;
     private final List<Transition> transitions;
+    private final List<EventTransition> eventTransitions;
     private final Map<String, List<Transition>> table;
+    private final Map<String, List<EventTransition>> eventTable;
     private final Map<String, State> initialStates;
 
     public StateMachine(String processId,
@@ -36,6 +41,17 @@ public final class StateMachine {
                         Map<String, State> states,
                         Map<String, ActionDef> actions,
                         List<Transition> transitions) {
+        this(processId, title, classId, createRoles, states, actions, transitions, List.of());
+    }
+
+    public StateMachine(String processId,
+                        String title,
+                        String classId,
+                        Set<String> createRoles,
+                        Map<String, State> states,
+                        Map<String, ActionDef> actions,
+                        List<Transition> transitions,
+                        List<EventTransition> eventTransitions) {
         this.processId = processId;
         this.title = title;
         this.classId = classId;
@@ -43,15 +59,21 @@ public final class StateMachine {
         this.states = Collections.unmodifiableMap(new LinkedHashMap<>(states));
         this.actions = Collections.unmodifiableMap(new LinkedHashMap<>(actions));
         this.transitions = List.copyOf(transitions);
+        this.eventTransitions = List.copyOf(eventTransitions);
 
-        Map<String, List<Transition>> index = new LinkedHashMap<>();
+        Map<String, List<Transition>> actionIndex = new LinkedHashMap<>();
         for (Transition transition : transitions) {
-            index.computeIfAbsent(key(transition.sourceId(), transition.actionId()),
+            actionIndex.computeIfAbsent(key(transition.sourceId(), transition.actionId()),
                     ignored -> new ArrayList<>()).add(transition);
         }
-        Map<String, List<Transition>> frozen = new LinkedHashMap<>();
-        index.forEach((k, v) -> frozen.put(k, List.copyOf(v)));
-        this.table = Collections.unmodifiableMap(frozen);
+        this.table = freeze(actionIndex);
+
+        Map<String, List<EventTransition>> eventIndex = new LinkedHashMap<>();
+        for (EventTransition transition : eventTransitions) {
+            eventIndex.computeIfAbsent(key(transition.sourceId(), transition.eventName()),
+                    ignored -> new ArrayList<>()).add(transition);
+        }
+        this.eventTable = freeze(eventIndex);
 
         Map<String, State> initial = new LinkedHashMap<>();
         for (State state : this.states.values()) {
@@ -95,6 +117,10 @@ public final class StateMachine {
         return transitions;
     }
 
+    public List<EventTransition> eventTransitions() {
+        return eventTransitions;
+    }
+
     public State initialState() {
         return initialStates.values().iterator().next();
     }
@@ -116,13 +142,24 @@ public final class StateMachine {
         return table.getOrDefault(key(stateId, actionId), List.of());
     }
 
+    /** Кандидаты по паре (состояние, событие) — ещё без проверки источника и условия. */
+    public List<EventTransition> eventTransitionsFrom(String stateId, String eventName) {
+        return eventTable.getOrDefault(key(stateId, eventName), List.of());
+    }
+
     /** Может ли пользователь создать процесс по этому шаблону. */
     public boolean canCreate(User user) {
         return user != null && user.hasAnyRole(createRoles);
     }
 
-    private static String key(String stateId, String actionId) {
-        return stateId + '\u0000' + actionId;
+    private static <T> Map<String, List<T>> freeze(Map<String, List<T>> index) {
+        Map<String, List<T>> frozen = new LinkedHashMap<>();
+        index.forEach((k, v) -> frozen.put(k, List.copyOf(v)));
+        return Collections.unmodifiableMap(frozen);
+    }
+
+    private static String key(String stateId, String triggerId) {
+        return stateId + '\u0000' + triggerId;
     }
 
     @Override

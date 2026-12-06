@@ -12,16 +12,21 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 
+import ru.etu.mopis.aggregate.AggregateRegistry;
 import ru.etu.mopis.error.ConfigurationException;
 import ru.etu.mopis.expr.ClassPredicate;
 import ru.etu.mopis.expr.Expression;
+import ru.etu.mopis.expr.LinkedProcessPredicate;
 import ru.etu.mopis.expr.ParamPredicate;
 import ru.etu.mopis.fsm.ActionDef;
+import ru.etu.mopis.fsm.EmitSpec;
+import ru.etu.mopis.fsm.EventTransition;
 import ru.etu.mopis.fsm.State;
 import ru.etu.mopis.fsm.StateMachine;
 import ru.etu.mopis.fsm.TemplateCatalog;
@@ -37,8 +42,8 @@ import ru.etu.mopis.user.UserDirectory;
 
 /**
  * Загрузчик YAML-конфигурации ({@code classes.yaml}, {@code objects.yaml}, {@code users.yaml},
- * {@code process.yaml}). Ошибки структуры и неизвестные ссылки — {@link ConfigurationException}
- * (fail-fast, понятное сообщение).
+ * шаблоны процессов {@code process*.yaml}). Ошибки структуры и неизвестные ссылки —
+ * {@link ConfigurationException} (fail-fast, понятное сообщение).
  *
  * <p>В Java-коде нет ни одного идентификатора предметной области: всё приходит из файлов.</p>
  */
@@ -48,8 +53,10 @@ public final class ConfigurationLoader {
     private static final String OBJECTS = "objects.yaml";
     private static final String USERS = "users.yaml";
     private static final String PROCESS = "process.yaml";
+    private static final String PROCESS_GLOB = "process*.yaml";
 
     private final ObjectMapper yaml = new ObjectMapper(new YAMLFactory());
+    private final AggregateRegistry aggregates = AggregateRegistry.standard();
 
     public ApplicationModel load(Path configDir) {
         if (configDir == null || !Files.isDirectory(configDir)) {
@@ -58,7 +65,7 @@ public final class ConfigurationLoader {
         ClassRegistry classes = loadClasses(configDir.resolve(CLASSES));
         UserDirectory users = loadUsers(configDir.resolve(USERS));
         ObjectRepository objects = loadObjects(configDir.resolve(OBJECTS), classes);
-        TemplateCatalog templates = loadTemplates(configDir.resolve(PROCESS), classes, users);
+        TemplateCatalog templates = loadTemplates(configDir, classes, users);
         return new ApplicationModel(classes, objects, users, templates);
     }
 
@@ -209,14 +216,100 @@ public final class ConfigurationLoader {
                     resolvedValues.put(param.id(), null);
                 }
             }
-            objects.add(new Obj(id, classId, resolvedValues));
+
+            Map<String, List<String>> links = readLinks(node.get("links"), file, id);
+            objects.add(new Obj(id, classId, resolvedValues, links));
         }
         return new ObjectRepository(objects);
     }
 
-    // ------------------------------------------------------------------ process
+    /**
+     * Направленные связи объекта: имя связи → список идентификаторов. Пропуск или {@code null}
+     * даёт пустой словарь; дубликаты удаляются с сохранением первого вхождения; существование
+     * адресатов не проверяется. Удаление дубликатов выполняет {@link Obj}.
+     */
+    private Map<String, List<String>> readLinks(JsonNode linksNode, Path file, String objectId) {
+        Map<String, List<String>> links = new LinkedHashMap<>();
+        if (linksNode == null || linksNode.isNull()) {
+            return links;
+        }
+        if (!linksNode.isObject()) {
+            throw new ConfigurationException(file + ": objects[].links у объекта '" + objectId
+                    + "' должен быть словарём имя-связи → список идентификаторов");
+        }
+        Iterator<Map.Entry<String, JsonNode>> fields = linksNode.fields();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> entry = fields.next();
+            String linkName = entry.getKey();
+            if (linkName == null || linkName.isBlank()) {
+                throw new ConfigurationException(file + ": у объекта '" + objectId
+                        + "' задано пустое имя связи");
+            }
+            JsonNode targetsNode = entry.getValue();
+            if (targetsNode == null || targetsNode.isNull()) {
+                links.put(linkName, List.of());
+                continue;
+            }
+            if (!targetsNode.isArray()) {
+                throw new ConfigurationException(file + ": связь '" + linkName + "' объекта '"
+                        + objectId + "' должна быть списком идентификаторов");
+            }
+            List<String> targets = new ArrayList<>();
+            for (JsonNode targetNode : targetsNode) {
+                if (targetNode.isNull()) {
+                    throw new ConfigurationException(file + ": связь '" + linkName + "' объекта '"
+                            + objectId + "' содержит пустой идентификатор");
+                }
+                targets.add(targetNode.asText().trim());
+            }
+            links.put(linkName, targets);
+        }
+        return links;
+    }
 
-    private TemplateCatalog loadTemplates(Path file, ClassRegistry classes, UserDirectory users) {
+    // ------------------------------------------------------------------ processes
+
+    /**
+     * Загружает все файлы каталога по маске {@code process*.yaml}: сначала {@code process.yaml}
+     * (если есть), затем остальные в лексикографическом порядке. Каждый файл содержит ровно
+     * один шаблон; все регистрируются в одном {@link TemplateCatalog}.
+     */
+    private TemplateCatalog loadTemplates(Path configDir, ClassRegistry classes, UserDirectory users) {
+        List<Path> files;
+        try (Stream<Path> stream = Files.list(configDir)) {
+            files = stream
+                    .filter(Files::isRegularFile)
+                    .filter(path -> {
+                        String name = path.getFileName().toString();
+                        return name.startsWith("process") && name.endsWith(".yaml");
+                    })
+                    .sorted((left, right) -> {
+                        String l = left.getFileName().toString();
+                        String r = right.getFileName().toString();
+                        boolean lPrimary = l.equals(PROCESS);
+                        boolean rPrimary = r.equals(PROCESS);
+                        if (lPrimary != rPrimary) {
+                            return lPrimary ? -1 : 1;
+                        }
+                        return l.compareTo(r);
+                    })
+                    .toList();
+        } catch (IOException e) {
+            throw new ConfigurationException("не удалось прочитать каталог конфигурации " + configDir, e);
+        }
+        if (files.isEmpty()) {
+            throw new ConfigurationException("в каталоге " + configDir
+                    + " не найдено ни одного шаблона процесса (" + PROCESS_GLOB + ")");
+        }
+
+        TemplateCatalog catalog = new TemplateCatalog();
+        for (Path file : files) {
+            catalog.register(loadTemplate(file, classes, users));
+        }
+        return catalog;
+    }
+
+    private StateMachine loadTemplate(Path file, ClassRegistry classes, UserDirectory users) {
         JsonNode root = read(file);
 
         String processId = requireText(root, "process", file);
@@ -261,6 +354,7 @@ public final class ConfigurationLoader {
 
         ConditionCompiler compiler = new ConditionCompiler(predicates);
         List<Transition> transitions = new ArrayList<>();
+        List<EventTransition> eventTransitions = new ArrayList<>();
         JsonNode transitionsNode = root.get("transitions");
         if (transitionsNode != null && !transitionsNode.isNull()) {
             if (!transitionsNode.isArray()) {
@@ -268,7 +362,6 @@ public final class ConfigurationLoader {
             }
             for (JsonNode node : transitionsNode) {
                 String from = requireText(node, "from", file);
-                String action = requireText(node, "action", file);
                 String to = requireText(node, "to", file);
                 if (!states.containsKey(from)) {
                     throw new ConfigurationException("переход ссылается на неизвестное состояние: " + from);
@@ -276,20 +369,53 @@ public final class ConfigurationLoader {
                 if (!states.containsKey(to)) {
                     throw new ConfigurationException("переход ссылается на неизвестное состояние: " + to);
                 }
-                if (!actions.containsKey(action)) {
-                    throw new ConfigurationException("переход ссылается на неизвестное действие: " + action);
+
+                boolean hasAction = node.hasNonNull("action");
+                boolean hasEvent = node.hasNonNull("on_event");
+                if (hasAction == hasEvent) {
+                    throw new ConfigurationException(file + ": переход должен задавать ровно одно из полей "
+                            + "action / on_event");
                 }
+
                 Expression condition = compiler.compile(node.get("condition"));
-                transitions.add(new Transition(from, action, to, condition));
+                List<EmitSpec> emissions = readEmissions(node.get("emit"), file);
+
+                if (hasAction) {
+                    if (node.hasNonNull("source")) {
+                        throw new ConfigurationException(file + ": поле source допустимо только при on_event");
+                    }
+                    String action = requireText(node, "action", file);
+                    if (!actions.containsKey(action)) {
+                        throw new ConfigurationException("переход ссылается на неизвестное действие: " + action);
+                    }
+                    transitions.add(new Transition(from, action, to, condition, emissions));
+                } else {
+                    String eventName = requireText(node, "on_event", file);
+                    String source = requireText(node, "source", file);
+                    eventTransitions.add(new EventTransition(
+                            from, eventName, source, to, condition, emissions));
+                }
             }
         }
 
-        StateMachine machine = new StateMachine(processId, title, classId, createRoles,
-                states, actions, transitions);
+        return new StateMachine(processId, title, classId, createRoles,
+                states, actions, transitions, eventTransitions);
+    }
 
-        TemplateCatalog catalog = new TemplateCatalog();
-        catalog.register(machine);
-        return catalog;
+    private List<EmitSpec> readEmissions(JsonNode emitNode, Path file) {
+        if (emitNode == null || emitNode.isNull()) {
+            return List.of();
+        }
+        if (!emitNode.isArray()) {
+            throw new ConfigurationException(file + ": emit должен быть списком");
+        }
+        List<EmitSpec> emissions = new ArrayList<>();
+        for (JsonNode node : emitNode) {
+            String eventName = requireText(node, "event", file);
+            String linkName = requireText(node, "to", file);
+            emissions.add(new EmitSpec(eventName, linkName));
+        }
+        return emissions;
     }
 
     private Map<String, Expression> loadPredicates(JsonNode root, Path file, ClassRegistry classes) {
@@ -303,35 +429,59 @@ public final class ConfigurationLoader {
         }
         for (JsonNode node : list) {
             String id = requireText(node, "id", file);
-            if (node.has("aggregate")) {
-                throw new ConfigurationException("предикат '" + id
-                        + "': агрегаторы не поддерживаются (механизм составности не реализован)");
-            }
             boolean hasParameter = node.hasNonNull("parameter");
             boolean hasClass = node.hasNonNull("class_id");
-            if (hasParameter == hasClass) {
+            boolean hasProcess = node.hasNonNull("process");
+            int selected = (hasParameter ? 1 : 0) + (hasClass ? 1 : 0) + (hasProcess ? 1 : 0);
+            if (selected != 1) {
                 throw new ConfigurationException("предикат '" + id
-                        + "': требуется ровно одно из полей parameter / class_id");
+                        + "': требуется ровно одно из полей parameter / class_id / process");
             }
 
             Expression expression;
-            if (hasClass) {
-                String target = node.get("class_id").asText();
-                classes.require(target);
-                expression = new ClassPredicate(target);
+            if (hasProcess) {
+                expression = parseLinkedPredicate(node, file, id);
             } else {
-                String parameter = node.get("parameter").asText();
-                rejectDottedPath(parameter, "предикат '" + id + "'");
-                String operator = optionalText(node, "operator", "filled");
-                JsonNode valueNode = node.get("value");
-                Object operand = valueNode == null || valueNode.isNull() ? null : scalar(valueNode);
-                expression = new ParamPredicate(parameter, operator, operand);
+                if (node.has("aggregate")) {
+                    throw new ConfigurationException("предикат '" + id
+                            + "': агрегатор aggregate допустим только у предиката связанного процесса"
+                            + " (механизм составности не реализован)");
+                }
+                if (hasClass) {
+                    String target = node.get("class_id").asText();
+                    classes.require(target);
+                    expression = new ClassPredicate(target);
+                } else {
+                    String parameter = node.get("parameter").asText();
+                    rejectDottedPath(parameter, "предикат '" + id + "'");
+                    String operator = optionalText(node, "operator", "filled");
+                    JsonNode valueNode = node.get("value");
+                    Object operand = valueNode == null || valueNode.isNull() ? null : scalar(valueNode);
+                    expression = new ParamPredicate(parameter, operator, operand);
+                }
             }
             if (predicates.putIfAbsent(id, expression) != null) {
                 throw new ConfigurationException("дублирующийся предикат: " + id);
             }
         }
         return predicates;
+    }
+
+    /**
+     * Предикат связанного процесса: {@code process} (имя связи), {@code field}
+     * ({@code state}/{@code last_action}), {@code operator} ({@code =}/{@code !=}),
+     * {@code value} и {@code aggregate} ({@code all}/{@code any}).
+     */
+    private Expression parseLinkedPredicate(JsonNode node, Path file, String id) {
+        String linkName = requireText(node, "process", file);
+        rejectDottedPath(linkName, "предикат '" + id + "'");
+        String field = requireText(node, "field", file);
+        String operator = requireText(node, "operator", file);
+        String value = requireText(node, "value", file);
+        String aggregateName = requireText(node, "aggregate", file);
+        // AggregateRegistry проверяет имя и бросает ConfigurationException при неизвестном.
+        var aggregate = aggregates.require(aggregateName.trim().toLowerCase(java.util.Locale.ROOT));
+        return new LinkedProcessPredicate(linkName, field, operator, value, aggregate);
     }
 
     // ------------------------------------------------------------------ helpers

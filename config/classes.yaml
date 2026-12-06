@@ -43,3 +43,27 @@ classes:
         title: Технология изготовления согласована
         type: string
         default: "no"
+
+  - id: order
+    title: Заказ на поставку
+    parameters:
+      - id: designation
+        title: Обозначение заказа
+        type: string
+      - id: amount
+        title: Сумма заказа
+        type: integer
+        min: 1
+        max: 100000
+        default: 1
+
+  - id: company
+    title: Заказчик
+    parameters:
+      - id: name
+        title: Наименование
+        type: string
+      - id: region
+        title: Регион
+        type: string
+        default: "RU-SP"

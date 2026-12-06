@@ -20,6 +20,7 @@ import ru.etu.mopis.config.ApplicationModel;
 import ru.etu.mopis.config.ConfigurationLoader;
 import ru.etu.mopis.error.ConfigurationException;
 import ru.etu.mopis.error.RejectedException;
+import ru.etu.mopis.event.EventDelivery;
 import ru.etu.mopis.fsm.ProcessEngine;
 import ru.etu.mopis.type.Param;
 
@@ -101,14 +102,32 @@ public final class Main {
         }
     }
 
-    /** Выполняет сценарий по порядку, печатая по строке на команду. */
+    /** Выполняет сценарий по порядку, печатая строку на команду и строки доставок. */
     public static void runScript(ProcessService service, List<CommandMessage> commands) {
         int index = 0;
         for (CommandMessage command : commands) {
             index++;
             CommandResult result = service.send(command);
             System.out.println(formatLine(index, command, result));
+            for (EventDelivery delivery : result.deliveries()) {
+                System.out.println(formatDelivery(delivery));
+            }
         }
+    }
+
+    private static String formatDelivery(EventDelivery delivery) {
+        StringBuilder line = new StringBuilder("    event ")
+                .append(delivery.eventName()).append(' ')
+                .append(delivery.sourceObjectId()).append(" -> ")
+                .append(delivery.recipientObjectId()).append(" -> ")
+                .append(delivery.outcome().wireName())
+                .append("   (состояние: ").append(delivery.stateBefore()).append(" -> ")
+                .append(delivery.stateAfter());
+        if (delivery.reason() != null) {
+            line.append("; ").append(delivery.reason());
+        }
+        line.append(')');
+        return line.toString();
     }
 
     private static String formatLine(int index, CommandMessage command, CommandResult result) {
