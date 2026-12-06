@@ -1,22 +1,33 @@
 ---
 name: developer
-description: Implement the configurable process engine, config loader, and Variant 1 YAML files per docs/spec.md.
+description: Implement interacting processes, object links, linked-process predicates, event queue, and YAML configs per docs/spec.md for Task 3-1-2.
 ---
 
 # Instructions
-1. Read `docs/spec.md` and `docs/task_3-1-1.md`.
-2. Implement YAML config loading (`classes.yaml`, `objects.yaml`, `users.yaml`, `process.yaml`):
-   - Resolve `parent` inheritance: child parameters with the same `id` completely replace parent parameters (keeping type).
-   - Apply `default` values only when scalar fields are omitted; preserve explicit `null`.
-   - Do not validate parameter `min`/`max` bounds on load; validate them only during transition predicates.
-3. Implement DNF `Interpreter` (`filled`, `=`, `!=`, `<`, `<=`, `>`, `>=`, `in_range`, `not`, `ClassPredicate`, `Always`). Unset/`null` parameter values evaluate predicates to `false`.
-4. Implement `ProcessEngine` & `ProcessService`:
-   - Enforce `create_roles`, state `roles`, single initial state, no actions from final states, exact class match for process template.
-   - Reject ambiguous transitions (>1 matching transition for `(state, action)` with `true` condition).
-   - Write every command outcome to JSONL log (`logs/audit.jsonl`).
-5. Create Variant 1 YAML files in `config/` and a CLI/demo runner (`ru.etu.mopis.Main`) demonstrating the main path, rollback, and rejections.
-6. Run `mvn clean compile` to verify zero errors.
+1. Read `docs/spec.md` and `docs/task_3-1-2.md`.
+2. Extend YAML config loading (`classes.yaml`, `objects.yaml`, `users.yaml`, and multiple process template YAMLs):
+   - Parse directed `links` on `Obj` (missing `links` defaults to empty map).
+   - Parse `LinkedProcessPredicate` (`process`, `field` = `state` | `last_action`, `operator` = `=` | `!=`, `value`, `aggregate` = `all` | `any`). Throw a clear error on unsupported `aggregate` names.
+   - Parse `emit` blocks on transitions and `on_event` + `source` transitions in process templates.
+3. Implement `LinkedProcessPredicate` and pluggable `Aggregate` strategies:
+   - Evaluate each target object ID in `obj.links[process]`.
+   - If target process is not started -> `false`.
+   - If `field == last_action` and target `lastAction == null` -> `false` (even for `!=`).
+   - If link is missing or empty -> entire predicate is `false` (even with `all`), before applying outer `not`.
+4. Implement Event Emission & FIFO Delivery in `ProcessEngine`:
+   - Track `lastAction` on `ProcessInstance` (updated ONLY on successful user `action`; NOT updated on `start`, rejection, error, or `on_event`).
+   - If a user transition has `emit`, verify that each `emit.to` link exists and is non-empty on the source object BEFORE committing the transition; if missing/empty, reject the source transition with no state change and no events.
+   - After committing a source transition, enqueue one `EventMessage` per recipient ID in `sourceObj.links[emit.to]`.
+   - Process the FIFO event queue sequentially until empty before the next external command:
+     - Check recipient process exists and is not in a final state.
+     - Check `sourceObj.id` is present in `recipientObj.links[transition.source]`.
+     - Evaluate optional DNF `condition` against the recipient object.
+     - Exactly 1 matching event transition -> execute transition (and enqueue any chained `emit` events); 0 -> `rejected`; >1 -> `error`.
+     - Recipient failure/rejection never rolls back the source transition and does not emit new events.
+5. Extend `AuditLog` (`logs/audit.jsonl`) to record every command AND every event delivery attempt separately, including event name, source, recipient, `state_before`, `state_after`, `result`, `reason`, and IDs linking the event to its originating command/event.
+6. Create YAML configs and update `ru.etu.mopis.Main` to demonstrate the full interacting scenario from Section 3 of `task_3-1-2.md`.
+7. Run `mvn clean compile` to verify zero errors.
 
 # Constraints
-- **NEVER** hardcode Variant 1 names/rules in `src/main/java`.
+- **NEVER** hardcode domain class names, link names, event names, states, or actions in `src/main/java`.
 - Do not write tests (handled by `tester-qa`).

@@ -1,171 +1,58 @@
-# Спецификация системы — Задание 3-1-1, Вариант 1
+# Спецификация системы — Задание 3-1-2: взаимодействующие процессы
 
 **Дисциплина:** Модели объектов и процессов информационных систем (ЛЭТИ)
-**Вариант:** 1 — «Включение нового комплектующего в справочник» (рис. 1 задания)
-**Класс объектов:** `component` — «Комплектующее изделие»
-**Механизм объектной модели:** **только наследование параметров** (`parent` + полное переопределение параметра). Составность, пути `состав.параметр` и агрегаторы в данной реализации **не используются** (см. §10).
-**Стек:** Java 25, Maven, Jackson YAML/JSON, JUnit 6.
+**Базовая работа:** 3-1-1, **Вариант 1** — «Включение нового комплектующего в справочник» (сохраняется полностью).
+**Новый демонстрационный пример:** раздел 3 `task_3-1-2.md` — «Подготовка заказа на поставку»: процессы **заказа** (`order`) и **проверки заказчика** (`company`), связанные направленными связями и событиями.
+**Стек:** Java 25, Maven, Jackson YAML/JSON, JUnit 6. Сторонние логгеры, СУБД, брокеры и таймеры не используются.
+**Статус документа:** исходное задание для этапов `developer` и `tester-qa`; основа раздела «Устройство системы» отчёта.
 
-Документ является **исходным заданием для этапа разработки** (`developer`), тестирования (`tester-qa`) и основой раздела «Устройство системы» отчёта.
+Документ описывает **приращение** к системе 3-1-1: те части, которые не упомянуты явно, продолжают работать по прежним правилам (§8). В `src/main/java` и `config/*.yaml` по-прежнему **нет ни одного** идентификатора класса, состояния, действия, роли, связи, события или предиката конкретного варианта — всё приходит из YAML.
 
 ---
 
-## 1. Задание, вариант и реализуемые механизмы
+## 1. Задание и объём расширения
 
-Система описывает и исполняет процессы над объектами предметной области на основе **конфигурируемых моделей**:
+### 1.1. Что сохраняется из 3-1-1
 
-| Требование задания (§2) | Как реализуется |
+| Механизм 3-1-1 | Состояние в 3-1-2 |
 |---|---|
-| Описание классов, параметров и готовых объектов в конфигурации | `config/classes.yaml`, `config/objects.yaml`, `config/users.yaml` |
-| Шаблон процесса: состояния, действия, переходы, роли, ДНФ-условия | `config/process.yaml` |
-| Экземпляр процесса по шаблону, привязанному к классу объекта | `ProcessEngine.start`, точное совпадение `class` шаблона и класса объекта |
-| Исполнение с проверкой действия, роли и условия | `ProcessEngine.act`, табличный автомат + Интерпретатор |
-| Механизм объектной модели: **наследование параметров** | `parent: item` у класса `component`, переопределение `mass` |
-| Регистрация всех команд в JSONL-журнале | `ProcessService.send` → `AuditLog` (`JsonLinesLog`, `MemoryLog`) |
-| Проверка работоспособности на примере | `config/demo.yaml`, §7, §8 |
+| Классы, параметры, `min`/`max`/`default`, наследование `parent` | Без изменений |
+| Готовые объекты, значения которых загружаются в память | Без изменений, добавлено поле `links` |
+| Шаблон процесса, привязанный к **точному** классу; не более одного шаблона на класс | Без изменений, шаблонов теперь несколько (по одному на класс) |
+| Роли пользователей, `create_roles`, `State.roles` | Без изменений |
+| ДНФ-условия: `Or`/`And`/`Not`/`Always`, `not <id>` | Без изменений, добавлен новый вид предиката |
+| Предикаты параметра и класса, семантика `null` и `default` | Без изменений |
+| Команды `start` / `action`, порядок диагностики, «отказ не меняет состояние» | Без изменений, добавлены шаги `emit` и доставки событий |
+| Журнал JSONL, одна запись на команду, поля `command`, `user`, `object`, `state_before`, `state_after`, `result`, `reason` | Без изменений, добавлен признак вида записи и сквозные идентификаторы; появились записи событий |
+| Демонстрационный сценарий — данные (`config/demo.yaml`), а не код | Без изменений, сценарий дополнен блоком взаимодействия |
 
-Схема «Модели отделены от механизма исполнения» соблюдается буквально: **в Java-коде нет ни одного** идентификатора класса, состояния, действия, роли, параметра или предиката варианта 1. Всё перечисленное приходит из YAML.
+### 1.2. Что добавляется
 
-### 1.1. Демонстрируемые механизмы наследования
-
-1. **Базовый класс** `item` («Изделие») — общие параметры `designation`, `mass`.
-2. **Подкласс** `component` («Комплектующее изделие», `parent: item`):
-   * **наследует** параметр `designation` без изменений;
-   * **полностью переопределяет** параметр `mass`: другой диапазон (`max: 250` вместо `1000`) и другое значение по умолчанию (`0.5` вместо `1.0`);
-   * **добавляет** собственные параметры `is_produced`, `suppliers_count`, `supplier_approved`, `tech_process_approved`.
-3. **Проверка наследования в работе**: объект `cmp-heavy` с `mass: 320` **допустим** для класса `item` (≤ 1000), но **недопустим** для `component` (≤ 250) — переход `submit` отклоняется предикатом `mass_in_range`, который берёт диапазон из **действующего** (после переопределения) описания параметра.
-4. **Предикат класса** `is_item` (`class_id: item`) истинен для объекта класса `component`, поскольку `component` — подкласс `item`. Это единственное место, где наследование влияет на логику перехода.
-
-> **Важно.** Шаблон процесса **не наследуется**: он привязан к точному классу `component`, поэтому объект `itm-1` класса `item` процесса не имеет, и команда `start` для него отклоняется.
-
----
-
-## 2. Описание процесса варианта 1
-
-### 2.1. Диаграмма состояний
-
-```mermaid
-stateDiagram-v2
-    state "Объявление нового комплектующего (declared)" as declared
-    state "Редактирование параметров (editing)" as editing
-    state "Согласование в КБ (review_kb)" as review_kb
-    state "Согласование в ТО (review_to)" as review_to
-    state "Определение возможных поставщиков (suppliers)" as suppliers
-    state "Выставление требований поставщику (requirements)" as requirements
-    state "Разрешение на использование (permission)" as permission
-    state "Запрещено использовать (forbidden)" as forbidden
-    state "Разрешено использовать (allowed)" as allowed
-
-    [*] --> declared
-    declared --> editing : declare — завершено
-    editing --> review_kb : submit — завершено
-    review_kb --> editing : return_kb — замечания КБ
-    review_kb --> review_to : approve_kb — согласовано в КБ
-    review_to --> editing : return_to — замечания ТО
-    review_to --> suppliers : approve_to — согласовано в ТО
-    suppliers --> permission : find_suppliers — поставщики найдены
-    suppliers --> requirements : no_production — продукция не производится
-    requirements --> requirements : supplier_refused — отказ поставщика
-    requirements --> permission : supplier_agreed — согласовано с поставщиком
-    permission --> allowed : allow — разрешение на использование
-    permission --> forbidden : forbid — запрет на использование
-    allowed --> permission : confirm_allow — подтверждение разрешения
-    forbidden --> permission : confirm_forbid — подтверждение запрещения
-```
-
-Диаграмма полностью повторяет рис. 1 задания. **Конечных состояний нет**: `allowed` и `forbidden` — «результатные» состояния, из которых доступно действие подтверждения, возвращающее в `permission` (как в исходной диаграмме). Это допустимо по §2.1 задания («конечных состояний может быть несколько или не быть»). Результат процесса — состояние `allowed` либо `forbidden`.
-
-### 2.2. Состояния и роли
-
-| Состояние | Название | Роли, выполняющие действия | Особенности |
-|---|---|---|---|
-| `declared` | Объявление нового комплектующего | `developer` | **начальное**, ровно одно |
-| `editing` | Редактирование параметров | `developer` | сюда возвращают `return_kb`, `return_to` |
-| `review_kb` | Согласование в КБ | `kb` | |
-| `review_to` | Согласование в ТО | `to` | |
-| `suppliers` | Определение возможных поставщиков | `omts` | |
-| `requirements` | Выставление требований поставщику | `omts` | есть переход в себя |
-| `permission` | Разрешение на использование | `chief_designer` | |
-| `forbidden` | Запрещено использовать | `chief_designer` | результат, не конечное |
-| `allowed` | Разрешено использовать | `chief_designer` | результат, не конечное |
-
-`create_roles: [developer]` — процесс над объектом может запустить только пользователь с ролью `developer`.
-
-### 2.3. Действия
-
-| Действие | Название | Переходы |
+| № | Требование `task_3-1-2.md` | Механизм |
 |---|---|---|
-| `declare` | Завершить объявление | `declared → editing` |
-| `submit` | Завершить редактирование и передать в КБ | `editing → review_kb` |
-| `return_kb` | Вернуть с замечаниями КБ | `review_kb → editing` |
-| `approve_kb` | Согласовать в КБ | `review_kb → review_to` |
-| `return_to` | Вернуть с замечаниями ТО | `review_to → editing` |
-| `approve_to` | Согласовать в ТО | `review_to → suppliers` |
-| `find_suppliers` | Поставщики найдены | `suppliers → permission` |
-| `no_production` | Продукция не производится | `suppliers → requirements` |
-| `supplier_refused` | Отказ поставщика | `requirements → requirements` |
-| `supplier_agreed` | Согласовано с поставщиком | `requirements → permission` |
-| `allow` | Разрешить использование | `permission → allowed` |
-| `forbid` | Запретить использование | `permission → forbidden` |
-| `confirm_allow` | Подтвердить разрешение | `allowed → permission` |
-| `confirm_forbid` | Подтвердить запрещение | `forbidden → permission` |
+| 1 | Направленные именованные связи объектов (§2 «Связи объектов») | `Obj.links : Map<String, List<String>>`, поле `links` в `objects.yaml` |
+| 2 | «Последнее успешное действие пользователя» как принятое решение (§2 «Условия по связанным процессам») | `ProcessInstance.lastActionId`, обновляется **только** успешным пользовательским `action` |
+| 3 | Условия по состоянию и последнему действию связанного процесса, `=`/`!=`, агрегаторы `all`/`any`, пустые связи, незапущенные процессы, `null`, `not`, ДНФ | `LinkedProcessPredicate` + Strategy `Aggregate` (`AllAggregate`, `AnyAggregate`) |
+| 4 | Исходящие события `emit` и событийные переходы `on_event` + `source` с FIFO-очередью в памяти | `EmitSpec`, `EventMessage`, `EventTransition`, очередь в `ProcessEngine` |
+| 5 | Раздельное журналирование команд и каждой попытки обработки события с привязкой к породившей команде/событию | `AuditEntry` (sealed) → `CommandEntry` / `EventEntry`, поля `command_id`, `event_id`, `caused_by_event` |
 
-Названия действий — **данные конфигурации**, отдельными Java-классами не являются (Command `Action` хранит `action` как строку).
+**Обязательны оба механизма взаимодействия:** согласование через условие (п. 3) **и** передача события (п. 4). В демонстрации показаны оба.
 
-### 2.4. Предикаты
+### 1.3. Ключевые архитектурные инварианты
 
-| Предикат | Параметр / класс | Оператор | Операнд | Смысл |
-|---|---|---|---|---|
-| `designation_filled` | `designation` | `filled` | — | обозначение задано |
-| `mass_in_range` | `mass` | `in_range` | — | масса в диапазоне **действующего** описания `component` (0.001–250) |
-| `mass_le_10` | `mass` | `<=` | `10` | масса не более 10 кг (лёгкое изделие) |
-| `is_item` | класс `item` | — (предикат класса) | — | объект принадлежит `item` **или его подклассу** |
-| `produced` | `is_produced` | `=` | `"yes"` | продукция серийно производится |
-| `supplier_approved` | `supplier_approved` | `=` | `"yes"` | поставщик согласован |
-| `tech_approved` | `tech_process_approved` | `=` | `"yes"` | технология изготовления согласована |
-| `has_suppliers` | `suppliers_count` | `>=` | `1` | найден хотя бы один возможный поставщик |
-
-Требование §3 задания «показать ИЛИ, И, `not` и проверку диапазона» выполнено: `И` — в каждой группе, `ИЛИ` — между группами и в переходе `approve_to`, `not` — в `no_production`, `allow`, `forbid`, диапазон — `mass_in_range` и `mass_le_10`. Дополнительно показан **предикат класса** `is_item`, проверяющий принадлежность базовому классу `item`.
-
-### 2.5. Переходы и условия в ДНФ
-
-Форма записи условия: **список дизъюнктов** (между ними «ИЛИ»), каждый дизъюнкт — **список предикатов** (между ними «И»), перед предикатом может стоять `not`. Переход без `condition` разрешён всегда (`Always`).
-
-| № | Из | Действие | В | Условие (ДНФ) | Логическая формула |
-|---|---|---|---|---|---|
-| 1 | `declared` | `declare` | `editing` | `[[designation_filled, is_item]]` | обозначение задано **И** объект является изделием |
-| 2 | `editing` | `submit` | `review_kb` | `[[designation_filled, mass_in_range]]` | обозначение задано **И** масса в диапазоне |
-| 3 | `review_kb` | `return_kb` | `editing` | — | всегда |
-| 4 | `review_kb` | `approve_kb` | `review_to` | `[[designation_filled, mass_in_range]]` | обозначение задано **И** масса в диапазоне |
-| 5 | `review_to` | `return_to` | `editing` | — | всегда |
-| 6 | `review_to` | `approve_to` | `suppliers` | `[[tech_approved], [mass_le_10]]` | технология согласована **ИЛИ** изделие лёгкое |
-| 7 | `suppliers` | `find_suppliers` | `permission` | `[[produced, has_suppliers]]` | производится **И** есть поставщики |
-| 8 | `suppliers` | `no_production` | `requirements` | `[[not produced]]` | **НЕ** производится |
-| 9 | `requirements` | `supplier_refused` | `requirements` | — | всегда (цикл) |
-| 10 | `requirements` | `supplier_agreed` | `permission` | `[[supplier_approved]]` | поставщик согласован |
-| 11 | `permission` | `allow` | `allowed` | `[[produced, has_suppliers], [not produced, supplier_approved]]` | (P **И** S) **ИЛИ** (**НЕ** P **И** A) |
-| 12 | `permission` | `forbid` | `forbidden` | `[[not produced, not supplier_approved], [produced, not has_suppliers]]` | (**НЕ** P **И** **НЕ** A) **ИЛИ** (P **И** **НЕ** S) |
-| 13 | `allowed` | `confirm_allow` | `permission` | — | всегда |
-| 14 | `forbidden` | `confirm_forbid` | `permission` | — | всегда |
-
-Обозначения: **P** — `produced`, **S** — `has_suppliers`, **A** — `supplier_approved`.
-
-**Почему переходы 11 и 12 не неоднозначны.** Условие перехода 12 получено из условия 11 по законам де Моргана:
-
-```
-НЕ[(P И S) ИЛИ (НЕ P И A)] = (НЕ P ИЛИ НЕ S) И (P ИЛИ НЕ A)
-                            = (НЕ P И НЕ A) ИЛИ (P И НЕ S)
-```
-
-Следовательно, при любых значениях параметров истинно **ровно одно** из условий, поэтому неоднозначность («подходят несколько переходов») в этой конфигурации не возникает. Общий механизм обязан её обнаруживать и сообщать об ошибке (§5.4).
-
-Аналогично не пересекаются переходы 7 и 8 (`produced` и `not produced`), поэтому выбор перехода всегда однозначен.
+1. **Модель отделена от механизма.** `StateMachine` (шаблон) и `Obj` (данные) неизменяемы после загрузки; изменяемое состояние — только `ProcessInstance` (`stateId`, `lastActionId`) и очередь сообщений в `ProcessEngine`.
+2. **Единственная мутация командой.** Состояние меняется только после того, как найден **ровно один** подходящий переход. Шаги `emit` проверяются **до** мутации; доставка событий выполняется **после** неё и никогда её не откатывает.
+3. **События создаёт только сервис.** Внешний ввод принимает только `start` и `action`; событие не может быть подано пользователем.
+4. **Порядок доставки — FIFO.** Все сообщения, порождённые командой, обрабатываются последовательно до возврата управления из `ProcessService.send`, до следующей пользовательской команды. Новые сообщения добавляются в **конец** очереди.
+5. **Журнал — единственный источник истории.** Одна запись на команду и одна запись на каждую попытку доставки (успех, отказ, ошибка). Восстановление состояния из журнала не выполняется.
 
 ---
 
-## 3. Предметная модель (наследование параметров)
+## 2. Предметная модель
 
-### 3.1. Классы и параметры
+### 2.1. Классы объектов
+
+Классы варианта 1 (`item`, `component`) сохранены без изменений. Добавлены два класса нового примера:
 
 ```mermaid
 classDiagram
@@ -181,431 +68,546 @@ classDiagram
         supplier_approved : string, default "no"
         tech_process_approved : string, default "no"
     }
+    class Order["Заказ на поставку (order)"] {
+        designation : string
+        amount : integer, min 1, max 100000, default 1
+    }
+    class Company["Заказчик (company)"] {
+        name : string
+        region : string, default "RU-SP"
+    }
     Component --|> Item : parent
 ```
 
-| Класс | Параметр | Тип | `min` | `max` | `default` | Происхождение |
+| Класс | Параметр | Тип | `min` | `max` | `default` | Назначение |
 |---|---|---|---|---|---|---|
-| `item` | `designation` | `string` | — | — | нет | собственный |
-| `item` | `mass` | `decimal` | 0.001 | 1000 | 1.0 | собственный |
-| `component` | `designation` | `string` | — | — | нет | **унаследован** |
-| `component` | `mass` | `decimal` | 0.001 | **250** | **0.5** | **переопределён** |
-| `component` | `is_produced` | `string` | — | — | `"no"` | собственный |
-| `component` | `suppliers_count` | `integer` | 0 | 20 | 0 | собственный |
-| `component` | `supplier_approved` | `string` | — | — | `"no"` | собственный |
-| `component` | `tech_process_approved` | `string` | — | — | `"no"` | собственный |
+| `order` | `designation` | `string` | — | — | нет | обозначение заказа |
+| `order` | `amount` | `integer` | **1** | **100000** | **1** | сумма заказа; проверяется `in_range` |
+| `company` | `name` | `string` | — | — | нет | наименование заказчика; проверяется `filled` |
+| `company` | `region` | `string` | — | — | `"RU-SP"` | значение по умолчанию (не участвует в условиях) |
 
-Правила (реализует `ClassRegistry`):
+Новые классы **не** используют наследование: механизм наследования уже показан парой `item` → `component` и в 3-1-2 не дублируется. Шаблоны процессов к классам `order` и `company` привязаны точно, как и раньше.
 
-1. У класса не более одного родителя (`parent`), циклы запрещены.
-2. Действующий набор параметров = параметры родителя (рекурсивно, с сохранением порядка объявления) + собственные параметры.
-3. Собственный параметр с тем же `id` **полностью заменяет** унаследованный: `title`, `min`, `max`, `default` берутся из подкласса; **тип обязан совпадать** (проверка при загрузке).
-4. Удалить унаследованный параметр нельзя.
-5. Диапазон и `default` берутся **только из действующего описания** — поэтому `mass` у `component` ограничена 250, а не 1000.
+### 2.2. Направленные именованные связи
 
-### 3.2. Готовые объекты
+**Связь** — запись у объекта: «имя связи → список идентификаторов связанных объектов». Хранится **отдельно** от значений параметров (`values`), параметрами классов не объявляется.
 
-| Объект | Класс | Значения | Назначение в демонстрации |
+```mermaid
+flowchart LR
+    subgraph O["Класс order (заказы)"]
+        o1["order-1"]
+        o2["order-2"]
+        o3["order-3"]
+        om["order-multi"]
+        oq["order-quick"]
+        oh["order-heavy"]
+        oo["order-orphan"]
+    end
+    subgraph C["Класс company (заказчики)"]
+        c1["company-1"]
+        c2["company-2"]
+        c3["company-3"]
+        c4["company-4"]
+        c5["company-5"]
+        c9["company-9"]
+    end
+    o1 -- "customer" --> c1
+    c1 -- "orders" --> o1
+    o2 -- "customer" --> c2
+    c2 -- "orders" --> o2
+    o3 -- "customer" --> c3
+    c3 -- "orders" --> o3
+    oo -- "customer" --> c9
+    c9 -- "orders" --> oo
+    om -- "customer" --> c1
+    om -- "customer" --> c2
+    oq -- "customer" --> c4
+    oq -- "customer" --> c5
+    c4 -- "orders" --> oq
+    c5 -- "orders" --> oq
+    oh -- "customer" --> c1
+```
+
+Правила:
+
+1. Связь **направленная**: запись `order-1.customer = [company-1]` **не создаёт** `company-1.orders`. Обратная связь задаётся явно и независимо.
+2. Связи, объявленные в одну сторону, могут быть **несимметричными по составу**: `order-multi.customer = [company-1, company-2]`, но `company-1.orders = [order-1]`. Событие от `company-1` уйдёт только в `order-1`. Это допустимо и демонстрирует направленность.
+3. В списке хранятся идентификаторы **готовых объектов**. Процесс ищется по идентификатору объекта: `ProcessEngine.instanceOf(objectId)`.
+4. Порядок идентификаторов в списке сохраняется и определяет порядок постановки сообщений в очередь.
+5. Дубликаты в списке удаляются при загрузке с сохранением первого вхождения.
+6. Отсутствующее имя связи эквивалентно пустому списку: `targets(name)` возвращает пустой неизменяемый список, `hasLink(name)` — `false`.
+7. Существование объектов-адресатов при загрузке **не проверяется** (конфигурация считается корректной, §2.1 `task_3-1-1.md`). Ссылка на неизвестный объект ведёт себя как «процесс не запущен»: предикат ложен, доставка отклоняется с причиной.
+8. Связи **не обязаны быть взаимными**: у `order-quick` два заказчика, при этом процесс `company-5` может быть вообще не запущен — это ключевая ситуация для демонстрации различия `all` и `any`.
+
+### 2.3. Готовые объекты
+
+| Объект | Класс | Значения | Связи | Назначение в демонстрации |
+|---|---|---|---|---|
+| `order-1` | `order` | `designation=ЗК-001`, `amount=5000` | `customer: [company-1]` | основной маршрут: отказ → успех → событие → завершение |
+| `company-1` | `company` | `name=Заказчик № 1` | `orders: [order-1]` | проверка, одобрение, повторная проверка с событием |
+| `order-2` | `order` | `designation=ЗК-002`, `amount=12000` | `customer: [company-2]` | второе взаимодействие, отмена заказа с событием |
+| `company-2` | `company` | `name=Заказчик № 2` | `orders: [order-2]` | получатель `order_cancelled` вне подходящего состояния |
+| `order-3` | `order` | `designation=ЗК-003`, `amount=900` | `customer: [company-3]` | цепочка из двух событий (FIFO) |
+| `company-3` | `company` | `name=Заказчик № 3` | `orders: [order-3]` | порождает второе событие из обработчика |
+| `order-multi` | `order` | `designation=ЗК-007`, `amount=50000` | `customer: [company-1, company-2]` | агрегатор `all` над **двумя** связанными процессами |
+| `order-quick` | `order` | `designation=ЗК-008`, `amount=700` | `customer: [company-4, company-5]` | агрегатор `any` в ускоренном порядке (малая сумма) |
+| `company-4` | `company` | `name=Заказчик № 4` | `orders: [order-quick]` | одобряет заказ; второй заказчик не запущен |
+| `company-5` | `company` | `name=Заказчик № 5` | `orders: [order-quick]` | процесс **не запускается** → `all` ложно, `any` истинно |
+| `order-heavy` | `order` | `designation=ЗК-004`, `amount=150000` | `customer: [company-1]` | отказ по `in_range` (150000 > 100000) |
+| `order-unlinked` | `order` | `designation=ЗК-005`, `amount=300` | **нет** | отсутствие связи: предикат ложен; `emit` отклоняет переход |
+| `order-orphan` | `order` | `designation=ЗК-006`, `amount=700` | `customer: [company-9]` | получатель события не запущен |
+| `company-9` | `company` | `name=Заказчик № 9` | `orders: [order-orphan]` | процесс никогда не запускается |
+| `cmp-*`, `itm-1` | `component`, `item` | как в 3-1-1 | нет | регрессия 3-1-1 |
+
+### 2.4. Роли и пользователи
+
+| Роль | Название | Пользователь | Где применяется |
 |---|---|---|---|
-| `cmp-1` | `component` | `designation=АБВГ.757412.001`, `mass=0.35`, `is_produced="yes"`, `suppliers_count=3`, `tech_process_approved="yes"`; `supplier_approved` — по умолчанию `"no"` | основной маршрут до `allowed`, отказы по ролям и условию |
-| `cmp-custom` | `component` | `designation=АБВГ.757412.002`, `mass=12.5`, `is_produced="no"`, `suppliers_count=0`, `supplier_approved="yes"`, `tech_process_approved="yes"` | маршрут «продукция не производится» с циклом на `requirements` |
-| `cmp-heavy` | `component` | `designation=АБВГ.757412.003`, `mass=320`, `is_produced="yes"`, `suppliers_count=2`, `tech_process_approved="yes"` | **отказ по `in_range`**: 320 > 250 (но ≤ 1000 у базового `item`) |
-| `cmp-undefined` | `component` | значения не заданы: `mass=0.5`, `is_produced="no"`, `suppliers_count=0`, `supplier_approved="no"`, `tech_process_approved="no"`, `designation=null` | **`default`** и **незаданное значение**: отказ по `designation_filled` |
-| `cmp-explicit-null` | `component` | `designation=АБВГ.757412.004`, `mass=5.0`, `is_produced="yes"`, `suppliers_count: null`, `tech_process_approved="yes"` | **явный `null`** не заменяется `default`: `has_suppliers` ложно |
-| `itm-1` | `item` | `designation=АБВГ.300000.001`, `mass=25.0` | нет шаблона для класса `item` → `start` отклоняется |
+| `developer`, `kb`, `to`, `omts`, `chief_designer` | роли 3-1-1 | `ivanov`, `petrov`, `sokolova`, `kuznetsov`, `sidorov` | без изменений |
+| `manager` | Менеджер по заказам | `morozov` (Морозов М. М.) | `create_roles` и состояния процесса `order` |
+| `inspector` | Проверяющий заказчика | `volkova` (Волкова В. В.) | `create_roles` и состояния процесса `company` |
 
-Правила загрузки (`ObjectRepository` + `ConfigurationLoader`):
+Роли 3-1-1 сохранены полностью: регрессионный сценарий выполняется теми же пользователями. Новые пользователи введены отдельно, чтобы не менять права существующих.
 
-* для каждого действующего параметра класса: если ключ **присутствует** в `values` — берётся значение как есть (в том числе `null`); если ключ **пропущен** и у параметра есть `default` — подставляется `default`; иначе `null`;
-* значения приводятся к типу параметра: `integer → Long`, `decimal → BigDecimal`, `string → String`;
-* границы `min`/`max` при загрузке **не проверяются** — только в предикатах;
-* лишние ключи в `values` игнорируются (полная валидация входа не требуется).
-
-### 3.3. Пользователи и роли
-
-| Роль | Название | Пользователь |
-|---|---|---|
-| `developer` | Разработчик | `ivanov` (Иванов И. И.) |
-| `kb` | Конструкторское бюро | `petrov` (Петров П. П.) |
-| `to` | Технологический отдел | `sokolova` (Соколова А. В.) |
-| `omts` | Отдел материально-технического снабжения | `kuznetsov` (Кузнецов Д. С.) |
-| `chief_designer` | Главный конструктор | `sidorov` (Сидоров С. С.) — роли `[chief_designer, omts]` |
-
-Для разрешения операции достаточно **одной** подходящей роли (у `sidorov` их две). Аутентификация не требуется: пользователь указывается в команде.
+Аутентификации нет: пользователь указан в команде. Для разрешения операции достаточно одной подходящей роли.
 
 ---
 
-## 4. Конфигурация: полные YAML-файлы и схемы
+## 3. Процессы и их взаимодействие
 
-Каталог `config/`. Все четыре обязательных файла плюс демонстрационный сценарий `demo.yaml`.
+### 3.1. Процесс заказа (`purchase_order`, класс `order`)
 
-### 4.1. `config/classes.yaml`
+```mermaid
+stateDiagram-v2
+    state "Подготовка (preparing)" as preparing
+    state "Готов к подтверждению (ready)" as ready
+    state "Подтверждён (done)" as done
+    state "Отменён (cancelled)" as cancelled
+    [*] --> preparing
+    preparing --> ready : submit — обычный порядок (все заказчики проверены и одобрили) или ускоренный (малая сумма и одобрил хотя бы один)
+    ready --> done : confirm — все проверены, повторная проверка не назначена, либо ускоренный порядок
+    ready --> preparing : return — вернуть на подготовку
+    preparing --> cancelled : cancel / отправить order_cancelled
+    ready --> preparing : событие customer_changed от заказчика
+    done --> [*]
+    cancelled --> [*]
+```
+
+| Состояние | Название | Роли | Особенности |
+|---|---|---|---|
+| `preparing` | Подготовка | `manager` | **начальное**, ровно одно |
+| `ready` | Готов к подтверждению | `manager` | |
+| `done` | Подтверждён | — | **конечное** |
+| `cancelled` | Отменён | — | **конечное** |
+
+| Действие | Название | Переход |
+|---|---|---|
+| `submit` | Передать заказ на подтверждение | `preparing → ready` |
+| `confirm` | Подтвердить заказ | `ready → done` |
+| `return` | Вернуть на подготовку | `ready → preparing` |
+| `cancel` | Отменить заказ | `preparing → cancelled`, **emit** `order_cancelled` |
+
+**Расширения относительно рис. 3 задания** (нужны для обязательных проверок §4 `task_3-1-2.md`):
+
+* действие `cancel` и состояние `cancelled` — дают переход **без условия** с непустым `emit`, на котором видно правило «отсутствует связь `emit.to` → исходный переход отклоняется, событий нет» (`order-unlinked`);
+* событие `order_cancelled` — даёт второе направление обмена (заказ → заказчик) и цепочку событий.
+
+Переходы `submit`, `confirm`, `return` и событийный переход `customer_changed` воспроизводят рис. 3 без изменений.
+
+### 3.2. Процесс заказчика (`company_verification`, класс `company`)
+
+```mermaid
+stateDiagram-v2
+    state "Проверка заказчика (checking)" as checking
+    state "Заказчик проверен (verified)" as verified
+    [*] --> checking
+    checking --> verified : approve — наименование задано
+    verified --> checking : revise / отправить customer_changed
+    verified --> checking : событие order_cancelled от заказа / отправить customer_changed
+```
+
+| Состояние | Название | Роли |
+|---|---|---|
+| `checking` | Проверка заказчика | `inspector` — **начальное** |
+| `verified` | Заказчик проверен | `inspector` |
+
+| Действие | Название | Переход | Условие |
+|---|---|---|---|
+| `approve` | Подтвердить проверку заказчика | `checking → verified` | `name_filled` |
+| `revise` | Назначить повторную проверку | `verified → checking` | `orders_not_cancelled`, **emit** `customer_changed` |
+
+Конечных состояний нет — как на рис. 3 задания.
+
+### 3.3. Условия по связанным процессам
+
+| Предикат | Связь | Поле | Оператор | Значение | Агрегатор | Смысл |
+|---|---|---|---|---|---|---|
+| `amount_valid` | — (параметр `amount`) | — | `in_range` | — | — | сумма в диапазоне 1…100000 |
+| `small_amount` | — (параметр `amount`) | — | `<=` | `1000` | — | малая сумма — допустим ускоренный порядок |
+| `customer_verified` | `customer` | `state` | `=` | `verified` | `all` | все заказчики в состоянии «проверен» |
+| `customer_approved` | `customer` | `last_action` | `=` | `approve` | `all` | все заказчики последним действием одобрили |
+| `quick_approved` | `customer` | `last_action` | `=` | `approve` | `any` | хотя бы один заказчик одобрил (ускоренный порядок) |
+| `customer_revised` | `customer` | `last_action` | `=` | `revise` | `all` | все заказчики назначили повторную проверку |
+| `name_filled` | — (параметр `name`) | — | `filled` | — | — | наименование заказчика задано |
+| `orders_not_cancelled` | `orders` | `state` | `!=` | `cancelled` | `all` | ни один заказ фирмы не отменён |
+
+В конфигурации присутствуют **оба** агрегатора (`all` и `any`), оба реализуются как заменяемые стратегии (§5.4).
+
+### 3.4. Переходы и условия в ДНФ
+
+**Заказ:**
+
+| № | Из | Триггер | В | Условие (ДНФ) | Комментарий |
+|---|---|---|---|---|---|
+| 1 | `preparing` | `submit` | `ready` | `[[amount_valid, customer_verified, customer_approved], [amount_valid, small_amount, quick_approved]]` | согласование через условие: `all` или ускоренный `any` |
+| 2 | `ready` | `confirm` | `done` | `[[amount_valid, customer_verified, not customer_revised], [amount_valid, small_amount, quick_approved]]` | `not` в первой группе, `any` во второй |
+| 3 | `ready` | `return` | `preparing` | — | ручной возврат, без условия |
+| 4 | `preparing` | `cancel` | `cancelled` | — | **emit** `order_cancelled` → связь `customer` |
+| 5 | `ready` | `on_event customer_changed` (`source: customer`) | `preparing` | — | автоматическая реакция на событие |
+
+Переход 1 реализует два законных основания:
+* **обычный порядок** — сумма допустима, все заказчики проверены (агрегатор `all`) и все последним действием одобрили;
+* **ускоренный порядок** — сумма допустима, она мала (`small_amount`) и хотя бы один заказчик одобрил (агрегатор `any`). Для `order-quick` этого достаточно, даже если второй связанный процесс не запущен: `all` ложен, а `any` истинен.
+
+Та же пара групп используется в `confirm`; в первой группе дополнительно проверяется `not customer_revised` — заказчик не назначил повторную проверку. Обе группы относятся к **одному** переходу, поэтому одновременная истинность групп не является неоднозначностью.
+
+> В демонстрационном сценарии группа `not customer_revised` избыточна: после `revise` событие `customer_changed` само возвращает заказ в `preparing`, где `confirm` недоступен. Условие оставлено как защитное правило «повторная проверка отменяет прежнее одобрение» и как обязательная демонстрация `not` внутри ДНФ; ДНФ не обязана быть минимальной.
+
+**Заказчик:**
+
+| № | Из | Триггер | В | Условие (ДНФ) | Комментарий |
+|---|---|---|---|---|---|
+| 1 | `checking` | `approve` | `verified` | `[[name_filled]]` | |
+| 2 | `verified` | `revise` | `checking` | `[[orders_not_cancelled]]` | оператор `!=` по состоянию связанного процесса; **emit** `customer_changed` → связь `orders` |
+| 3 | `verified` | `on_event order_cancelled` (`source: orders`) | `checking` | — | **emit** `customer_changed` → связь `orders` (цепочка) |
+
+Неоднозначности внутри шаблонов нет: в каждом состоянии у каждого действия и у каждого события не более одного перехода, а группы ДНФ принадлежат одному переходу.
+
+### 3.5. Сценарий обмена (последовательность)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor M as morozov (manager)
+    actor V as volkova (inspector)
+    participant S as ProcessService
+    participant E as ProcessEngine
+    participant Q as Очередь FIFO (в ProcessEngine)
+
+    M->>S: start order-1
+    S->>E: start(user, order-1)
+    V->>S: start company-1
+    M->>S: action submit order-1
+    S->>E: act(...)
+    E-->>S: rejected (customer_verified = false)
+    V->>S: action approve company-1
+    Note over E: company-1: checking затем verified, lastAction = approve
+    M->>S: action submit order-1
+    E-->>S: accepted (preparing, затем ready)
+    V->>S: action revise company-1
+    Note over E: company-1: verified затем checking, lastAction = revise
+    E->>Q: customer_changed (company-1, получатель order-1)
+    Note over E: очередь обрабатывается сразу после шага источника
+    Q->>E: deliver customer_changed
+    Note over E: order-1: ready затем preparing (без команды менеджера)
+    M->>S: action submit order-1 (повторная команда)
+    E-->>S: accepted (preparing, затем ready)
+```
+
+Ключевые свойства:
+
+* отказ зависимого перехода **не запоминается**: после изменения связанного процесса пользователь **повторяет** команду (шаги 3–5);
+* событие доставляется **после** фиксации перехода источника и **до** возврата из `send`;
+* получатель меняет состояние **без пользователя и без проверки ролей** — только по настроенному обработчику и допустимому источнику.
+
+---
+
+## 4. Конфигурация (YAML)
+
+### 4.1. Размещение файлов и загрузка
+
+| Файл | Содержимое |
+|---|---|
+| `config/classes.yaml` | классы `item`, `component` (3-1-1) + `order`, `company` |
+| `config/objects.yaml` | объекты 3-1-1 + объекты §2.3 с полем `links` |
+| `config/users.yaml` | роли и пользователи 3-1-1 + `manager`, `inspector` |
+| `config/process.yaml` | шаблон 3-1-1 `component_catalog_entry` — **не изменяется** |
+| `config/process_order.yaml` | шаблон `purchase_order` |
+| `config/process_company.yaml` | шаблон `company_verification` |
+| `config/demo.yaml` | блок команд 3-1-1 (без изменений) + блок взаимодействия |
+
+**Правило обнаружения шаблонов.** `ConfigurationLoader.load(configDir)` читает `classes.yaml`, `users.yaml`, `objects.yaml`, затем **все** файлы каталога с именем по шаблону `process*.yaml`: сначала `process.yaml` (если существует), затем остальные в лексикографическом порядке имён. Каждый файл содержит **ровно один** шаблон по схеме §4.7. Все шаблоны регистрируются в одном `TemplateCatalog`; два шаблона на один класс → `ConfigurationException`.
+
+Совместимость: если в каталоге только `process.yaml`, поведение полностью совпадает с 3-1-1.
+
+### 4.2. `config/classes.yaml` — добавление классов
 
 ```yaml
-# Наследование параметров: у класса не более одного родителя (parent).
-# Собственный параметр с тем же id ПОЛНОСТЬЮ заменяет описание родителя (тип обязан совпадать).
-# default подставляется, только если поле пропущено в объекте; явный null сохраняется.
-classes:
-  - id: item
-    title: Изделие
+  - id: order
+    title: Заказ на поставку
     parameters:
       - id: designation
-        title: Обозначение
+        title: Обозначение заказа
         type: string
-      - id: mass
-        title: Масса, кг
-        type: decimal
-        min: 0.001
-        max: 1000
-        default: 1.0
-
-  - id: component
-    title: Комплектующее изделие
-    parent: item
-    parameters:
-      - id: mass # переопределение: другой диапазон и другое значение по умолчанию
-        title: Масса, кг
-        type: decimal
-        min: 0.001
-        max: 250
-        default: 0.5
-      - id: is_produced
-        title: Продукция серийно производится
-        type: string
-        default: "no"
-      - id: suppliers_count
-        title: Число возможных поставщиков
+      - id: amount
+        title: Сумма заказа
         type: integer
-        min: 0
-        max: 20
-        default: 0
-      - id: supplier_approved
-        title: Поставщик согласован
+        min: 1
+        max: 100000
+        default: 1
+
+  - id: company
+    title: Заказчик
+    parameters:
+      - id: name
+        title: Наименование
         type: string
-        default: "no"
-      - id: tech_process_approved
-        title: Технология изготовления согласована
+      - id: region
+        title: Регион
         type: string
-        default: "no"
+        default: "RU-SP"
 ```
 
-### 4.2. `config/objects.yaml`
+Классы `item` и `component` остаются без изменений.
+
+### 4.3. `config/objects.yaml` — связи
 
 ```yaml
-objects:
-  - id: cmp-1
-    class: component
+  - id: order-1
+    class: order
     values:
-      designation: АБВГ.757412.001
-      mass: 0.35
-      is_produced: "yes"
-      suppliers_count: 3
-      tech_process_approved: "yes"
-      # supplier_approved не задан -> "no" по умолчанию
-
-  - id: cmp-custom
-    class: component
+      designation: ЗК-001
+      amount: 5000
+    links:
+      customer: [company-1]
+  - id: company-1
+    class: company
     values:
-      designation: АБВГ.757412.002
-      mass: 12.5
-      is_produced: "no"
-      suppliers_count: 0
-      supplier_approved: "yes"
-      tech_process_approved: "yes"
+      name: Заказчик № 1
+    links:
+      orders: [order-1]
 
-  - id: cmp-heavy # масса вне диапазона подкласса component (max 250), но в диапазоне item
-    class: component
+  - id: order-multi            # две связи customer: агрегатор all проверяет оба процесса
+    class: order
     values:
-      designation: АБВГ.757412.003
-      mass: 320
-      is_produced: "yes"
-      suppliers_count: 2
-      tech_process_approved: "yes"
+      designation: ЗК-007
+      amount: 50000
+    links:
+      customer: [company-1, company-2]
 
-  - id: cmp-undefined # все значения по умолчанию; designation не задано
-    class: component
-
-  - id: cmp-explicit-null # явный null не заменяется значением по умолчанию
-    class: component
+  - id: order-quick            # два заказчика; процесс company-5 не запускается
+    class: order
     values:
-      designation: АБВГ.757412.004
-      mass: 5.0
-      is_produced: "yes"
-      suppliers_count: null
-      tech_process_approved: "yes"
+      designation: ЗК-008
+      amount: 700
+    links:
+      customer: [company-4, company-5]
 
-  - id: itm-1 # объект базового класса: шаблона для item нет
-    class: item
+  - id: company-4
+    class: company
     values:
-      designation: АБВГ.300000.001
-      mass: 25.0
+      name: Заказчик № 4
+    links:
+      orders: [order-quick]
+
+  - id: company-5
+    class: company
+    values:
+      name: Заказчик № 5
+    links:
+      orders: [order-quick]
+
+  - id: order-unlinked         # связь customer не задана
+    class: order
+    values:
+      designation: ЗК-005
+      amount: 300
+
+  - id: order-orphan
+    class: order
+    values:
+      designation: ЗК-006
+      amount: 700
+    links:
+      customer: [company-9]
 ```
 
-### 4.3. `config/users.yaml`
+Объекты 3-1-1 (`cmp-1`, `cmp-custom`, `cmp-heavy`, `cmp-undefined`, `cmp-explicit-null`, `itm-1`) сохраняются дословно, поле `links` у них отсутствует.
+
+### 4.4. `config/users.yaml` — добавление ролей и пользователей
 
 ```yaml
 roles:
-  - id: developer
-    title: Разработчик
-  - id: kb
-    title: Конструкторское бюро
-  - id: to
-    title: Технологический отдел
-  - id: omts
-    title: Отдел материально-технического снабжения
-  - id: chief_designer
-    title: Главный конструктор
+  # ... роли 3-1-1 без изменений ...
+  - id: manager
+    title: Менеджер по заказам
+  - id: inspector
+    title: Проверяющий заказчика
 
 users:
-  - id: ivanov
-    name: Иванов И. И.
-    roles: [developer]
-  - id: petrov
-    name: Петров П. П.
-    roles: [kb]
-  - id: sokolova
-    name: Соколова А. В.
-    roles: [to]
-  - id: kuznetsov
-    name: Кузнецов Д. С.
-    roles: [omts]
-  - id: sidorov
-    name: Сидоров С. С.
-    roles: [chief_designer, omts] # несколько ролей: прав больше
+  # ... пользователи 3-1-1 без изменений ...
+  - id: morozov
+    name: Морозов М. М.
+    roles: [manager]
+  - id: volkova
+    name: Волкова В. В.
+    roles: [inspector]
 ```
 
-### 4.4. `config/process.yaml`
+### 4.5. `config/process_order.yaml`
 
 ```yaml
-process: component_catalog_entry
-title: Включение нового комплектующего в справочник
-class: component # шаблон привязан к ТОЧНОМУ классу; шаблоны не наследуются
-create_roles: [developer]
+process: purchase_order
+title: Подготовка заказа на поставку
+class: order                  # шаблон привязан к ТОЧНОМУ классу
+create_roles: [manager]
 
 actions:
-  - id: declare
-    title: Завершить объявление
   - id: submit
-    title: Завершить редактирование и передать в КБ
-  - id: return_kb
-    title: Вернуть с замечаниями КБ
-  - id: approve_kb
-    title: Согласовать в КБ
-  - id: return_to
-    title: Вернуть с замечаниями ТО
-  - id: approve_to
-    title: Согласовать в ТО
-  - id: find_suppliers
-    title: Поставщики найдены
-  - id: no_production
-    title: Продукция не производится
-  - id: supplier_refused
-    title: Отказ поставщика
-  - id: supplier_agreed
-    title: Согласовано с поставщиком
-  - id: allow
-    title: Разрешить использование
-  - id: forbid
-    title: Запретить использование
-  - id: confirm_allow
-    title: Подтвердить разрешение
-  - id: confirm_forbid
-    title: Подтвердить запрещение
+    title: Передать заказ на подтверждение
+  - id: confirm
+    title: Подтвердить заказ
+  - id: return
+    title: Вернуть на подготовку
+  - id: cancel
+    title: Отменить заказ
 
-# Ровно одно из полей parameter / class_id.
+# Ровно одно из полей parameter / class_id / process.
 predicates:
-  - id: designation_filled
-    parameter: designation
-    operator: filled
-  - id: mass_in_range
-    parameter: mass
+  - id: amount_valid
+    parameter: amount
     operator: in_range
-  - id: mass_le_10
-    parameter: mass
+  - id: small_amount             # малая сумма: допустим ускоренный порядок
+    parameter: amount
     operator: '<='
-    value: 10
-  - id: is_item # предикат класса: объект класса item или его подкласса
-    class_id: item
-  - id: produced
-    parameter: is_produced
+    value: 1000
+  - id: customer_verified       # условие по состоянию связанного процесса
+    process: customer           # имя связи У ЭТОГО объекта
+    field: state                # state | last_action
     operator: '='
-    value: "yes"
-  - id: supplier_approved
-    parameter: supplier_approved
+    value: verified
+    aggregate: all              # обязателен, all | any
+  - id: customer_approved       # условие по последнему успешному действию
+    process: customer
+    field: last_action
     operator: '='
-    value: "yes"
-  - id: tech_approved
-    parameter: tech_process_approved
+    value: approve
+    aggregate: all
+  - id: quick_approved          # стратегия any: достаточно одного одобрения
+    process: customer
+    field: last_action
     operator: '='
-    value: "yes"
-  - id: has_suppliers
-    parameter: suppliers_count
-    operator: '>='
-    value: 1
+    value: approve
+    aggregate: any
+  - id: customer_revised        # отрицание в ДНФ: назначена повторная проверка
+    process: customer
+    field: last_action
+    operator: '='
+    value: revise
+    aggregate: all
 
 states:
-  - id: declared
-    title: Объявление нового комплектующего
+  - id: preparing
+    title: Подготовка
     initial: true
-    roles: [developer]
-  - id: editing
-    title: Редактирование параметров
-    roles: [developer]
-  - id: review_kb
-    title: Согласование в КБ
-    roles: [kb]
-  - id: review_to
-    title: Согласование в ТО
-    roles: [to]
-  - id: suppliers
-    title: Определение возможных поставщиков
-    roles: [omts]
-  - id: requirements
-    title: Выставление требований поставщику
-    roles: [omts]
-  - id: permission
-    title: Разрешение на использование
-    roles: [chief_designer]
-  - id: forbidden
-    title: Запрещено использовать
-    roles: [chief_designer]
-  - id: allowed
-    title: Разрешено использовать
-    roles: [chief_designer]
+    roles: [manager]
+  - id: ready
+    title: Готов к подтверждению
+    roles: [manager]
+  - id: done
+    title: Подтверждён
+    final: true
+  - id: cancelled
+    title: Отменён
+    final: true
 
 # Условие: список дизъюнктов (ИЛИ), дизъюнкт — список предикатов (И), допускается "not <id>".
 transitions:
-  - from: declared
-    action: declare
-    to: editing
-    condition:
-      - [designation_filled, is_item] # И
-  - from: editing
+  - from: preparing
     action: submit
-    to: review_kb
+    to: ready
     condition:
-      - [designation_filled, mass_in_range]
-  - from: review_kb
-    action: return_kb
-    to: editing
-  - from: review_kb
-    action: approve_kb
-    to: review_to
+      - [amount_valid, customer_verified, customer_approved] # обычный порядок, all
+      - [amount_valid, small_amount, quick_approved]         # ускоренный порядок, any
+  - from: ready
+    action: confirm
+    to: done
     condition:
-      - [designation_filled, mass_in_range]
-  - from: review_to
-    action: return_to
-    to: editing
-  - from: review_to
-    action: approve_to
-    to: suppliers
-    condition:
-      - [tech_approved] # ИЛИ
-      - [mass_le_10]
-  - from: suppliers
-    action: find_suppliers
-    to: permission
-    condition:
-      - [produced, has_suppliers]
-  - from: suppliers
-    action: no_production
-    to: requirements
-    condition:
-      - [not produced] # отрицание
-  - from: requirements
-    action: supplier_refused
-    to: requirements # переход в себя
-  - from: requirements
-    action: supplier_agreed
-    to: permission
-    condition:
-      - [supplier_approved]
-  - from: permission # (P И S) ИЛИ (НЕ P И A)
-    action: allow
-    to: allowed
-    condition:
-      - [produced, has_suppliers]
-      - [not produced, supplier_approved]
-  - from: permission # дополнение предыдущего условия по де Моргану
-    action: forbid
-    to: forbidden
-    condition:
-      - [not produced, not supplier_approved]
-      - [produced, not has_suppliers]
-  - from: allowed
-    action: confirm_allow
-    to: permission
-  - from: forbidden
-    action: confirm_forbid
-    to: permission
+      - [amount_valid, customer_verified, not customer_revised]
+      - [amount_valid, small_amount, quick_approved]
+  - from: ready
+    action: return
+    to: preparing
+  - from: preparing
+    action: cancel
+    to: cancelled
+    emit:
+      - event: order_cancelled
+        to: customer            # имя связи У ИСТОЧНИКА (у заказа)
+  - from: ready                 # событийный переход: без пользователя и ролей
+    on_event: customer_changed
+    source: customer            # имя связи У ПОЛУЧАТЕЛЯ (у заказа)
+    to: preparing
 ```
 
-### 4.5. `config/demo.yaml` (воспроизводимая демонстрация)
+### 4.6. `config/process_company.yaml`
 
 ```yaml
-# Сценарий демонстрации: выполняется по порядку при запуске без аргументов.
-commands:
-  - {type: start,  user: ivanov,    object: cmp-1}
-  - {type: action, user: ivanov,    object: cmp-1, action: declare}
-  - {type: action, user: petrov,    object: cmp-1, action: submit}
-  - {type: action, user: ivanov,    object: cmp-1, action: submit}
-  - {type: action, user: petrov,    object: cmp-1, action: return_kb}
-  - {type: action, user: ivanov,    object: cmp-1, action: submit}
-  - {type: action, user: ivanov,    object: cmp-1, action: approve_kb}
-  - {type: action, user: petrov,    object: cmp-1, action: approve_kb}
-  - {type: action, user: sokolova,  object: cmp-1, action: approve_to}
-  - {type: action, user: kuznetsov, object: cmp-1, action: find_suppliers}
-  - {type: action, user: petrov,    object: cmp-1, action: allow}
-  - {type: action, user: sidorov,   object: cmp-1, action: allow}
-  - {type: action, user: sidorov,   object: cmp-1, action: confirm_allow}
-  - {type: action, user: sidorov,   object: cmp-1, action: forbid}
-  - {type: action, user: sidorov,   object: cmp-1, action: allow}
+process: company_verification
+title: Проверка заказчика
+class: company
+create_roles: [inspector]
 
-  - {type: start,  user: ivanov,    object: cmp-heavy}
-  - {type: action, user: ivanov,    object: cmp-heavy, action: declare}
-  - {type: action, user: ivanov,    object: cmp-heavy, action: submit}
+actions:
+  - id: approve
+    title: Подтвердить проверку заказчика
+  - id: revise
+    title: Назначить повторную проверку
 
-  - {type: start,  user: ivanov,    object: cmp-undefined}
-  - {type: action, user: ivanov,    object: cmp-undefined, action: declare}
+predicates:
+  - id: name_filled
+    parameter: name
+    operator: filled
+  - id: orders_not_cancelled
+    process: orders            # связь фирмы на её заказы
+    field: state
+    operator: '!='
+    value: cancelled
+    aggregate: all
 
-  - {type: start,  user: ivanov,    object: cmp-custom}
-  - {type: action, user: ivanov,    object: cmp-custom, action: declare}
-  - {type: action, user: ivanov,    object: cmp-custom, action: submit}
-  - {type: action, user: petrov,    object: cmp-custom, action: approve_kb}
-  - {type: action, user: sokolova,  object: cmp-custom, action: approve_to}
-  - {type: action, user: kuznetsov, object: cmp-custom, action: no_production}
-  - {type: action, user: kuznetsov, object: cmp-custom, action: supplier_refused}
-  - {type: action, user: kuznetsov, object: cmp-custom, action: supplier_agreed}
-  - {type: action, user: sidorov,   object: cmp-custom, action: allow}
-  - {type: action, user: sidorov,   object: cmp-custom, action: confirm_allow}
+states:
+  - id: checking
+    title: Проверка заказчика
+    initial: true
+    roles: [inspector]
+  - id: verified
+    title: Заказчик проверен
+    roles: [inspector]
 
-  - {type: start,  user: ivanov,    object: cmp-explicit-null}
-  - {type: action, user: ivanov,    object: cmp-explicit-null, action: declare}
-  - {type: action, user: ivanov,    object: cmp-explicit-null, action: submit}
-  - {type: action, user: petrov,    object: cmp-explicit-null, action: approve_kb}
-  - {type: action, user: sokolova,  object: cmp-explicit-null, action: approve_to}
-  - {type: action, user: kuznetsov, object: cmp-explicit-null, action: find_suppliers}
-
-  - {type: start,  user: ivanov,    object: itm-1}
-  - {type: start,  user: ivanov,    object: cmp-1}
+transitions:
+  - from: checking
+    action: approve
+    to: verified
+    condition:
+      - [name_filled]
+  - from: verified
+    action: revise
+    to: checking
+    condition:
+      - [orders_not_cancelled]
+    emit:
+      - event: customer_changed
+        to: orders              # адресаты выбираются у фирмы-источника
+  - from: verified              # обработчик события от заказа
+    on_event: order_cancelled
+    source: orders              # допустимые отправители — из связи orders у фирмы
+    to: checking
+    emit:
+      - event: customer_changed
+        to: orders              # цепочка: сообщение уйдёт в конец очереди
 ```
 
-### 4.6. Схемы (формальное описание полей)
-
-**`classes.yaml`**
-
-| Путь | Тип | Обяз. | Правило |
-|---|---|---|---|
-| `classes` | list | да | список описаний классов |
-| `classes[].id` | string | да | уникален |
-| `classes[].title` | string | да | отображаемое имя |
-| `classes[].parent` | string | нет | id существующего класса; без циклов; не более одного |
-| `classes[].parameters` | list | нет | собственные параметры |
-| `parameters[].id` | string | да | уникален в пределах класса |
-| `parameters[].title` | string | да | |
-| `parameters[].type` | `integer`\|`decimal`\|`string` | да | при переопределении должен совпадать с родительским |
-| `parameters[].min` / `.max` | number | нет | только для числовых типов; незаданная граница не проверяется |
-| `parameters[].default` | scalar по типу | нет | подставляется при **пропущенном** поле |
+### 4.7. Формальные схемы полей
 
 **`objects.yaml`**
 
@@ -613,196 +615,380 @@ commands:
 |---|---|---|---|
 | `objects[].id` | string | да | уникален |
 | `objects[].class` | string | да | id существующего класса |
-| `objects[].values` | dict | нет | `id параметра → значение`; `null` — допустимое явное значение |
+| `objects[].values` | dict | нет | как в 3-1-1; `null` — допустимое явное значение |
+| `objects[].links` | dict[string → list[string]] | нет | направленные связи; пропуск или `null` → пустой словарь; пустой список допустим; дубликаты удаляются; существование адресатов не проверяется |
 
-**`users.yaml`**
-
-| Путь | Тип | Обяз. | Правило |
-|---|---|---|---|
-| `roles[].id` / `.title` | string | да | уникальные id |
-| `users[].id` / `.name` | string | да | уникальные id |
-| `users[].roles` | list[string] | да | непустой список существующих ролей |
-
-**`process.yaml`**
+**Шаблон процесса (`process*.yaml`) — дополнения к схеме 3-1-1**
 
 | Путь | Тип | Обяз. | Правило |
 |---|---|---|---|
-| `process` | string | да | идентификатор шаблона |
-| `title` | string | да | |
-| `class` | string | да | существующий класс; **не более одного шаблона на класс** |
-| `create_roles` | list[string] | да | роли, дающие право `start` |
-| `actions[].id` / `.title` | string | да | уникальные id |
-| `predicates[].id` | string | да | уникален; на него ссылается `condition` |
-| `predicates[].parameter` | string | ровно одно из двух | id параметра (проверяется по действующему описанию класса объекта) |
-| `predicates[].class_id` | string | ровно одно из двух | предикат класса |
-| `predicates[].operator` | enum §5.2 | да (для параметрического) | |
-| `predicates[].value` | scalar | для `=`,`!=`,`<`,`<=`,`>`,`>=` | правый операнд |
-| `predicates[].aggregate` | — | **запрещено** | присутствие → `ConfigurationException` (агрегаторы не поддерживаются) |
-| `states[].id` / `.title` | string | да | `id` уникален |
-| `states[].initial` | bool | нет | ровно у одного состояния `true` |
-| `states[].final` | bool | нет | в этой конфигурации не используется |
-| `states[].roles` | list[string] | да для неконечных | роли, которым разрешены действия в состоянии |
-| `transitions[].from` / `.to` | string | да | id существующих состояний |
-| `transitions[].action` | string | да | id существующего действия |
-| `transitions[].condition` | list[list[string]] | нет | ДНФ; элемент — `id` предиката или `not <id>` |
+| `predicates[].process` | string | ровно одно из трёх | имя связи у объекта; `parameter`, `class_id` и `process` взаимоисключающи |
+| `predicates[].field` | `state` \| `last_action` | да при `process` | проверяемое поле связанного процесса |
+| `predicates[].operator` | `=` \| `!=` | да при `process` | другие операторы → `ConfigurationException` |
+| `predicates[].value` | scalar → string | да при `process` | идентификатор состояния или действия; сравнение строковое, с учётом регистра |
+| `predicates[].aggregate` | `all` \| `any` | да при `process` | имя зарегистрированной стратегии; неизвестное имя → `ConfigurationException`; у предиката параметра/класса поле по-прежнему **запрещено** |
+| `transitions[].action` | string | ровно одно из двух | id действия |
+| `transitions[].on_event` | string | ровно одно из двух | имя события |
+| `transitions[].source` | string | да при `on_event`; запрещено при `action` | имя связи **у получателя**, задающей допустимых отправителей |
+| `transitions[].condition` | list[list[string]] | нет | ДНФ как в 3-1-1; допустим `not <id>` |
+| `transitions[].emit` | list | нет | допустим и у `action`, и у `on_event` |
+| `emit[].event` | string | да | имя события |
+| `emit[].to` | string | да | имя связи **у источника**, из которой берутся получатели |
 
-**Ошибки загрузки** (`ConfigurationException`, fail-fast): отсутствует/дублируется `id`; неизвестная ссылка (`parent`, `class`, `roles`, `from/action/to`, предикат в условии); нет ровно одного начального состояния; у параметрического предиката одновременно `parameter` и `class_id` (или ни одного); тип переопределённого параметра не совпадает; два шаблона на один класс; присутствует `aggregate` или путь с точкой.
+**Ошибки загрузки** (все — `ConfigurationException`, fail-fast, понятное сообщение):
+
+* у предиката одновременно или ни одного из `parameter` / `class_id` / `process`;
+* `process` без `field`, `operator`, `value` или `aggregate`;
+* `field` ∉ {`state`, `last_action`}; `operator` ∉ {`=`, `!=`};
+* неизвестное имя агрегатора;
+* `aggregate` у предиката параметра или класса (правило 3-1-1: составность не реализована);
+* у перехода одновременно `action` и `on_event`, либо ни одного;
+* `source` без `on_event` или `on_event` без `source`;
+* элемент `emit` без непустых `event` / `to`;
+* два шаблона на один класс (в том числе в разных файлах);
+* все ошибки структуры 3-1-1 (неизвестные ссылки, отсутствие начального состояния и т. д.).
+
+### 4.8. `config/demo.yaml` — блок взаимодействия
+
+Блок 3-1-1 (38 команд) сохраняется первым и выполняется без изменений, затем добавляется блок взаимодействия §9. Пользовательские команды — единственный внешний ввод; события в сценарии не указываются и не могут быть указаны.
+
+```yaml
+# ... 38 команд варианта 1 без изменений ...
+
+# --- взаимодействие: заказ и проверка заказчика ---
+  - {type: start,  user: morozov, object: order-1}
+  - {type: start,  user: volkova, object: company-1}
+  - {type: action, user: morozov, object: order-1,   action: submit}   # отказ: заказчик не проверен
+  - {type: action, user: volkova, object: company-1, action: approve}
+  - {type: action, user: morozov, object: order-1,   action: submit}   # повтор команды — успех
+  - {type: action, user: morozov, object: order-1,   action: return}
+  - {type: action, user: morozov, object: order-1,   action: submit}
+  - {type: action, user: volkova, object: company-1, action: revise}   # событие customer_changed
+  - {type: action, user: volkova, object: company-1, action: approve}
+  - {type: action, user: morozov, object: order-1,   action: submit}
+  - {type: action, user: morozov, object: order-1,   action: confirm}
+  - {type: action, user: volkova, object: company-1, action: revise}   # доставка отклонена: заказ завершён
+  - {type: action, user: morozov, object: order-1,   action: submit}
+  # ... остальные шаги §9: order-heavy, order-unlinked, order-orphan,
+  #     order-3/company-3 (цепочка), order-multi (all), order-quick (any), order-2
+```
+
+Схема `demo.yaml` не изменилась: `commands[]` с полями `type`, `user`, `object`, `action` (только для `action`).
 
 ---
 
-## 5. Устройство системы
+## 5. Модель времени выполнения
 
-### 5.1. Пакеты и классы
+### 5.1. Связи (`Obj.links`)
 
-Базовый пакет `ru.etu.mopis`.
+```
+Obj
+ ├ id, classId
+ ├ values : Map<String, Object>          // параметры (как в 3-1-1)
+ └ links  : Map<String, List<String>>    // имя связи → идентификаторы объектов
+```
 
-| Пакет | Классы | Ответственность |
+* `targets(name)` → неизменяемый список (пустой, если связи нет);
+* `hasLink(name)` → `!targets(name).isEmpty()`;
+* `links` заполняется при загрузке и далее **не меняется** (объекты неизменяемы).
+
+### 5.2. Последнее успешное действие (`ProcessInstance.lastActionId`)
+
+| Событие | `stateId` | `lastActionId` |
 |---|---|---|
-| `ru.etu.mopis` | `Main` | разбор аргументов, запуск демонстрации из `demo.yaml`, вывод результата |
-| `ru.etu.mopis.config` | `ConfigurationLoader`, `ConditionCompiler`, `ApplicationModel` | чтение YAML, сборка реестров, компиляция ДНФ в дерево выражений |
-| `ru.etu.mopis.type` | `ParamType`, `Param`, `ObjectClass`, `ClassRegistry`, `Obj`, `ObjectRepository` | Type Object: описания типов, наследование параметров, готовые объекты |
-| `ru.etu.mopis.user` | `User`, `UserDirectory` | роли и пользователи |
-| `ru.etu.mopis.fsm` | `State`, `ActionDef`, `Transition`, `StateMachine`, `TemplateCatalog`, `ProcessInstance`, `ProcessEngine` | общие правила шаблона, состояние экземпляра, исполнение переходов |
-| `ru.etu.mopis.expr` | `Expression`, `Or`, `And`, `Not`, `ParamPredicate`, `ClassPredicate`, `Always`, `EvalContext` | Интерпретатор условий |
-| `ru.etu.mopis.command` | `Command`, `StartCommand`, `ActionCommand`, `CommandMessage`, `CommandResult`, `ProcessService` | Command: запрос → исполнение → результат |
-| `ru.etu.mopis.audit` | `AuditLog`, `AuditEntry`, `JsonLinesLog`, `MemoryLog` | журнал JSONL, подменяемая реализация |
-| `ru.etu.mopis.error` | `CommandOutcome`, `CommandException`, `RejectedException`, `AmbiguousTransitionException`, `ConfigurationException` | исходы и причины |
+| `start` | начальное состояние | `null` |
+| успешный пользовательский `action` | целевое состояние перехода | **id выполненного действия** |
+| отказ (`rejected`) или ошибка (`error`) команды | не меняется | не меняется |
+| успешная обработка события (`on_event`) | целевое состояние перехода | **не меняется** |
+| отказ/ошибка доставки события | не меняется | не меняется |
 
-**Разделение «шаблон / экземпляр» (требование §4 задания).** `StateMachine`, `State`, `ActionDef`, `Transition`, `Param`, `ObjectClass` — **неизменяемые общие данные**, создаются один раз при загрузке. `ProcessInstance` — единственный носитель изменяемого состояния процесса (`stateId`). `ProcessEngine` хранит словарь `objectId → ProcessInstance`; шаблон текущее состояние **не содержит**.
+`lastActionId` — «принятое решение» процесса. Сравнение с ним — единственный способ проверить решение связанного процесса; восстанавливать решение из истории не требуется.
 
-Ключевые операции:
+### 5.3. Предикат связанного процесса
+
+`LinkedProcessPredicate(linkName, field, operator, value, aggregate)`:
+
+```
+1. targets = obj.targets(linkName)
+2. если obj == null или targets пуст  →  false            (до применения not)
+3. для каждого targetId:
+     snapshot = ctx.processes().snapshot(targetId)
+     если snapshot отсутствует (процесс не запущен)  →  false
+     если field == state:
+         current = snapshot.stateId()
+     иначе field == last_action:
+         current = snapshot.lastActionId()
+         если current == null  →  false                  (даже для оператора "!=")
+     результат проверки = (operator "=" ? equal : !equal)
+4. итог = aggregate.combine(результаты)   // all: все true; any: хотя бы один true
+   // список результатов непуст: пустая связь отсечена на шаге 2,
+   // поэтому «вакуумная истинность» all для пустого набора не возникает
+```
+
+Свойства, зафиксированные требованиями §2 `task_3-1-2.md`:
+
+| Ситуация | `=` | `!=` | Пояснение |
+|---|---|---|---|
+| Связи нет / список пуст | `false` | `false` | весь предикат ложен, **в том числе** с `all`; `not` инвертирует итог → `true` |
+| Процесс адресата не запущен | `false` | `false` | проверка выполняется отдельно для каждого объекта связи |
+| Процесс запущен, `state` известен | сравнение | сравнение | состояние проверять можно сразу после `start` |
+| Процесс запущен, `last_action == null` | `false` | `false` | решения ещё нет; **`!=` не является исключением** |
+| `not <linked>` | инверсия итога | инверсия итога | отрицание применяется к **итоговому** результату агрегатора |
+
+Сравнение `value` — точное строковое (`state`/`last_action` — идентификаторы из конфигурации). Неизвестный идентификатор состояния в `value` не является ошибкой загрузки (шаблоны разных классов независимы): сравнение просто даёт `false`.
+
+Предикат **никогда не бросает** исключений из-за данных и не меняет состояние — это чистая функция от `Obj` и снимка связанных процессов.
+
+### 5.4. Агрегаторы (Strategy)
 
 ```java
-// ru.etu.mopis.type
-Map<String, Param> params(String classId)          // действующие параметры с учётом parent
-boolean isInstanceOf(String classId, String target) // совпадение или подкласс (рефлексивно)
-
-// ru.etu.mopis.fsm
-ProcessInstance start(User user, String objectId)   // create_roles, точный класс, повторный запуск
-ProcessInstance act(User user, String objectId, String actionId) // роль + ДНФ + однозначность
-String stateOf(String objectId)                     // текущее состояние или null
-
-// ru.etu.mopis.command
-CommandResult send(CommandMessage message)          // единственная точка обработки и записи в журнал
+public interface Aggregate {
+    String name();                          // "all" | "any"
+    boolean combine(List<Boolean> results); // results непуст
+}
 ```
 
-### 5.2. Семантика предикатов и операторов
+| Имя | Класс | Семантика |
+|---|---|---|
+| `all` | `AllAggregate` | `true`, если проверку прошли **все** процессы по связи |
+| `any` | `AnyAggregate` | `true`, если проверку прошёл **хотя бы один** процесс по связи |
 
-`Expression.eval(Obj obj, EvalContext ctx)` — булево значение; выражение **никогда не бросает** исключений из-за данных.
+`AggregateRegistry` — словарь «имя → стратегия», заполняется `standard()` (`all`, `any`). Выбор стратегии выполняется **по полю `aggregate` из конфигурации**; неизвестное имя → `ConfigurationException`. Игнорировать поле и всегда применять один алгоритм запрещено. Добавление новой стратегии — новый класс + регистрация, без изменения `ProcessEngine` и `LinkedProcessPredicate`.
 
-| Оператор | Операнд | Семантика | Значение `null` |
-|---|---|---|---|
-| `filled` | нет | значение задано; пустая строка — **задана** | `false` |
-| `=` | `value` | строки — точное совпадение; числа — числовое равенство (`2` = `2.0`) | `false` |
-| `!=` | `value` | отрицание `=`, но при `null` — `false` | `false` |
-| `<`, `<=`, `>`, `>=` | число | числовое сравнение (`BigDecimal`) | `false` |
-| `in_range` | нет | `min ≤ value ≤ max` по **действующему** описанию параметра; незаданная граница не проверяется; обе границы отсутствуют — `true`; нечисловой параметр — `false` | `false` |
-| (предикат класса) | `class_id` | `ClassRegistry.isInstanceOf(obj.classId, class_id)` | — |
+> Отличие от 3-1-1: у путей состава `all` для пустого набора был **истинен**. У связи объектов пустой список всегда даёт **ложный** итог — так требует §2 `task_3-1-2.md`. Это разные предикаты с разными правилами; в Java-коде они не смешиваются.
 
-Правила:
-* параметр, отсутствующий у класса объекта, и незаданное значение дают `false` **для любого** параметрического предиката, включая `filled`; `not` инвертирует уже полученный булев результат;
-* `Always` (переход без условия) возвращает `true`;
-* описание параметра берётся из **действующего** набора класса объекта, а не из класса, где параметр объявлен впервые.
+### 5.5. Исходящие события (`emit`)
 
-### 5.3. Компиляция ДНФ
-
-`ConditionCompiler.compile(condition)`:
-
-```
-condition: [[a, "not b"], [c]]   →   Or( And(a, Not(b)), And(c) )
-condition отсутствует            →   Always
-[[a]]                            →   And(a)   (допустимо и просто a)
+```yaml
+emit:
+  - event: customer_changed
+    to: orders
 ```
 
-Дерево строится **один раз при загрузке**; при каждой команде только вычисляется. Неизвестный `id` предиката → `ConfigurationException` («понятная ошибка, а не подмена»).
+Алгоритм для выбранного перехода источника:
 
-### 5.4. Обработка команды (путь по программе)
+1. **Предварительная проверка (до мутации).** Для каждого `emit`-элемента `obj.targets(emit.to)` должно быть **непустым**. Если хотя бы одна связь отсутствует или пуста — команда **отклоняется** (`rejected`), состояние не меняется, сообщения не создаются. Причина содержит имя связи.
+2. **Фиксация перехода** (единственная мутация).
+3. **Постановка сообщений.** Для каждого `emit`-элемента и каждого `recipientId` из `obj.targets(emit.to)` в **конец** очереди добавляется отдельное сообщение:
 
 ```
-Main.main → читает demo.yaml или argv → CommandMessage{type, user, object, action}
-   ↓
-ProcessService.send(message)
-   ├─ stateBefore = engine.stateOf(object)          // null, если объект неизвестен или процесс не запущен
-   ├─ command = new StartCommand(engine, user, object) | new ActionCommand(engine, user, object, action)
-   ├─ result  = command.execute()                   // → engine.start / engine.act
-   └─ finally: audit.write(entry)                   // ОДНА запись на каждую команду
+EventMessage {
+  messageId          // "evt-…", уникальный
+  eventName          // customer_changed
+  sourceObjectId     // объект, чей переход выполнился
+  recipientObjectId  // элемент списка связи
+  commandId          // команда, породившая цепочку
+  causedByEventId    // null, если порождено командой; иначе id родительского события
+}
 ```
 
-**`ProcessEngine.start(user, object)`** — проверки по порядку:
+Порядок постановки: элементы `emit` в порядке объявления, получатели — в порядке списка связи. Проверка «есть ли у получателя запущенный процесс» **не** выполняется на шаге источника: такой отказ возникает при доставке.
 
-1. пользователь существует, иначе `RejectedException("пользователь не найден")`;
-2. объект существует, иначе `RejectedException("объект не найден")`;
-3. в каталоге есть шаблон **точно** для класса объекта, иначе `RejectedException("нет шаблона процесса для класса …")`;
-4. у пользователя есть одна из `create_roles`, иначе `RejectedException("требуется роль …")`;
-5. процесс над объектом ещё не создан, иначе `RejectedException("процесс уже запущен")`;
-6. создаётся `ProcessInstance(objectId, classId, processId, initialState.id)`.
+### 5.6. Входящие событийные переходы (`on_event`, `source`)
 
-**`ProcessEngine.act(user, object, action)`** — проверки по порядку:
+```yaml
+  - from: ready
+    on_event: customer_changed
+    source: customer
+    to: preparing
+```
 
-1. пользователь существует, иначе `RejectedException`;
-2. объект существует и процесс запущен, иначе `RejectedException("процесс не запущен")`;
-3. экземпляр не в конечном состоянии, иначе отказ (в данной конфигурации конечных состояний нет, правило общее);
-4. действие объявлено в шаблоне, иначе `RejectedException("неизвестное действие")`;
-5. роль пользователя допустима в **текущем состоянии** (`State.roles`), иначе `RejectedException("требуется роль …")`;
-6. `candidates = table[(state, action)]`; если пусто, `RejectedException("нет перехода по действию …")`;
-7. `matched = candidates where condition.eval(obj, ctx) == true`:
-   * `0`: `RejectedException("условие перехода не выполнено")`;
-   * `> 1`: `AmbiguousTransitionException("неоднозначный переход: …")` (исход `error`);
-   * `1`: **единственная мутация** — `instance.moveTo(target)`.
+Обработчик ищется в шаблоне класса **объекта-получателя**:
 
-Состояние изменяется **только** на шаге 7 при единственном совпадении. Любое исключение до этого оставляет `stateId` неизменным — требование «отказ не меняет состояние» выполняется по построению.
+1. у получателя есть запущенный процесс, иначе отказ «процесс получателя не запущен»;
+2. получатель не в конечном состоянии, иначе отказ «процесс получателя завершён»;
+3. кандидаты — переходы с парой (`текущее состояние`, `on_event`);
+4. **проверка источника:** `recipientObj.targets(transition.source)` должен содержать `sourceObjectId`. Иначе переход не годится; если после фильтрации кандидатов нет — отказ с причиной («у получателя отсутствует связь …» либо «отправитель … не входит в связь …»);
+5. условие (`condition`, ДНФ) вычисляется **относительно объекта-получателя**;
+6. ровно один подходящий переход → выполняется: меняется **только** `stateId`, `lastActionId` остаётся прежним; сообщения из `emit` этого перехода добавляются в конец очереди. Проверка непустоты `emit`-связи выполняется и здесь: если связь у получателя пуста, **доставка отклоняется** (состояние не меняется, событий нет), а уже выполненный переход источника не откатывается;
+7. ноль подходящих → отказ; больше одного → **ошибка** неоднозначности. В обоих случаях получатель не меняется и новых сообщений нет.
 
-Порядок диагностики при нескольких нарушениях заданием не фиксируется; приведённый порядок принят для воспроизводимости тестов.
+Роли не проверяются: переход выполняется не от имени пользователя. Событие не является командой и в журнале команд не фигурирует.
 
-### 5.5. Журнал (JSONL)
+### 5.7. Очередь и порядок доставки
 
-`ProcessService` — **единственная точка** записи. На каждую обработанную команду (успех, отказ, ошибка) ровно одна строка в `logs/audit.jsonl`.
+* Очередь — `ArrayDeque<EventMessage>` в `ProcessEngine`, одна на приложение, в памяти.
+* Команда `action`, успешно выполнившая переход, **сразу** обрабатывает очередь до пустоты и только затем возвращает результат. Следующая пользовательская команда начинается с пустой очереди.
+* Обработка последовательная (FIFO): сообщение извлекается, доставляется, порождённые им сообщения добавляются в **хвост**.
+* Отказ или ошибка доставки:
+  * **не отменяет** уже выполненный переход источника;
+  * **не мешает** доставке остальным получателям;
+  * не порождает новых сообщений;
+  * фиксируется отдельной записью журнала.
+* Повторной доставки нет. После перезапуска очередь не восстанавливается.
+* Защита от зацикливания: не более `MAX_DELIVERIES_PER_COMMAND = 1000` попыток на одну команду. При превышении остаток очереди отбрасывается, пишется запись события с `result: "error"` и причиной «превышен предел доставки событий (возможен цикл)». Демонстрационная цепочка завершается за два шага.
 
-Формат записи (порядок полей фиксирован):
+### 5.8. Порядок диагностики
+
+**`start(user, object)`** — без изменений (пользователь → объект → точный шаблон класса → роль запуска → отсутствие процесса). `lastActionId` нового экземпляра — `null`.
+
+**`act(user, object, action)`:**
+
+1. пользователь существует;
+2. процесс запущен;
+3. объект существует;
+4. шаблон класса найден;
+5. состояние не конечное;
+6. действие объявлено в шаблоне;
+7. роль допустима в текущем состоянии;
+8. кандидаты по паре (состояние, действие) непусты;
+9. вычисление условий: `0` → `rejected`; `> 1` → `error` (неоднозначность); ровно `1` → дальше;
+10. **проверка `emit`-связей** выбранного перехода (непустота у источника): провал → `rejected`, без мутации и без событий;
+11. фиксация перехода: `stateId`, `lastActionId = actionId`;
+12. постановка сообщений и обработка очереди (§5.7);
+13. возврат `ActResult` (состояния до/после, `lastActionId`, id созданных сообщений, список доставок).
+
+**`deliver(message)`** — шаги 1–7 §5.6. Отказ/ошибка доставки не прерывает обработку очереди и не влияет на результат команды.
+
+Порядок зафиксирован для воспроизводимости тестов; задание порядок не регламентирует.
+
+### 5.9. Результат для вызывающей стороны
+
+```java
+record CommandResult(CommandOutcome outcome,
+                     String stateBefore, String stateAfter,
+                     String reason, String message,
+                     List<String> emittedEventIds,
+                     List<EventDelivery> deliveries) { }
+```
+
+* `outcome` — исход **команды**; отказ или ошибка доставки события его **не меняют** (источник выполнен);
+* `deliveries` — все попытки доставки, порождённые этой командой, в порядке FIFO; каждая содержит `outcome` доставки и причину;
+* `ActResult` (пакет `fsm`) — внутренний результат `ProcessEngine.act` (состояния, `lastActionId`, id сообщений, доставки); `CommandResult` (пакет `command`) — внешний результат команды, который дополняет его исходом и сообщением. Один объект в другой не «заворачивается»: `ActionCommand` переносит поля `ActResult` в `CommandResult`;
+* `Main` печатает строку команды (как в 3-1-1) и отдельные строки доставок:
+
+```
+[8] action volkova company-1 revise -> accepted | checking   (состояние: verified -> checking)
+    event customer_changed company-1 -> order-1 -> accepted   (состояние: ready -> preparing)
+[12] action volkova company-1 revise -> accepted | checking   (состояние: verified -> checking)
+    event customer_changed company-1 -> order-1 -> rejected   (состояние: done -> done; процесс получателя завершён)
+```
+
+Строки доставок — только вывод, они ничего не меняют: журнал остаётся единственным источником истории.
+
+---
+
+## 6. Журналирование
+
+### 6.1. Две разновидности записей
+
+`ProcessService` — по-прежнему **единственная точка** записи: команда обрабатывается, затем пишется её запись, затем — записи всех доставок, вызванных этой командой, в порядке обработки.
+
+| `entry_type` | Когда пишется | Ключевые поля |
+|---|---|---|
+| `command` | ровно одна на каждую команду (`start`/`action`), включая отказ и ошибку | `command`, `user`, `object`, `state_before`, `state_after`, `result`, `reason`, `command_id`, `emitted_events` |
+| `event` | ровно одна на **каждую попытку** доставки: успех, отказ, ошибка | `event`, `event_id`, `command_id`, `caused_by_event`, `source`, `recipient`, `state_before`, `state_after`, `result`, `reason`, `emitted_events` |
+
+Записи разных видов легко различить по `entry_type` и по наличию `command` / `recipient`.
+
+### 6.2. Запись команды
 
 ```json
-{"command":{"type":"action","user":"sidorov","object":"cmp-1","action":"allow"},"user":"sidorov","object":"cmp-1","state_before":"permission","state_after":"allowed","result":"accepted","reason":null}
+{"command":{"type":"action","user":"morozov","object":"order-1","action":"submit"},"user":"morozov","object":"order-1","state_before":"preparing","state_after":"preparing","result":"rejected","reason":"условие перехода не выполнено","entry_type":"command","command_id":"cmd-1f0c…","emitted_events":[]}
 ```
 
 | Поле | Смысл |
 |---|---|
 | `command` | исходная команда: `type` (`start`/`action`), `user`, `object`, `action` (только для `action`) |
-| `user`, `object` | значения из команды |
-| `state_before` | состояние до обработки; `null`, если процесса не было (успешный `start`, неизвестный объект, отказ `start`) |
+| `user`, `object` | из команды |
+| `state_before` | состояние до обработки; `null`, если процесса не было |
 | `state_after` | состояние после обработки; при отказе совпадает с `state_before` |
 | `result` | `accepted` \| `rejected` \| `error` |
-| `reason` | причина отказа/ошибки; `null` при успехе |
+| `reason` | причина отказа/ошибки, `null` при успехе |
+| `entry_type` | всегда `command` |
+| `command_id` | уникальный идентификатор команды (`cmd-…`) — корень корреляции |
+| `emitted_events` | id сообщений, **непосредственно** созданных переходом команды (может быть пустым) |
 
-Правила:
-* `start` принят → `state_before: null`, `state_after: "declared"`;
-* повторный `start` → оба поля содержат текущее состояние процесса;
-* `JsonLinesLog` открывает файл в режиме **перезаписи** при старте приложения и пишет по строке на команду с `flush()`;
-* `MemoryLog` хранит `List<AuditEntry>` и используется в тестах — обработчик при этом не меняется (внедрение зависимости через конструктор).
+Семь полей 3-1-1 (`command` … `reason`) сохранены **по именам и по порядку** — существующие потребители журнала продолжают читать запись без изменений; `entry_type`, `command_id`, `emitted_events` добавлены **в конец** записи. Запись события (`entry_type: "event"`) начинается с `entry_type`, потому что у неё нет прежнего формата.
 
-### 5.6. Результат команды для вызывающей стороны
+### 6.3. Запись события
 
-`CommandResult{ outcome, stateBefore, stateAfter, reason, message }`; `Main` печатает строку вида:
+```json
+{"entry_type":"event","event":"customer_changed","event_id":"evt-8b21…","command_id":"cmd-3a77…","caused_by_event":null,"source":"company-1","recipient":"order-1","state_before":"ready","state_after":"preparing","result":"accepted","reason":null,"emitted_events":[]}
+```
+
+| Поле | Смысл |
+|---|---|
+| `entry_type` | всегда `event` |
+| `event` | имя события |
+| `event_id` | уникальный идентификатор сообщения (`evt-…`) |
+| `command_id` | команда, породившая цепочку |
+| `caused_by_event` | `null`, если сообщение создано переходом команды; иначе `event_id` сообщения, чья доставка его создала |
+| `source`, `recipient` | идентификаторы объектов-источника и получателя |
+| `state_before`, `state_after` | состояния **процесса получателя**; при отказе совпадают |
+| `result` | `accepted` \| `rejected` \| `error` |
+| `reason` | причина отказа/ошибки (непустая), `null` при успехе |
+| `emitted_events` | id сообщений, созданных **этим** переходом-обработчиком (цепочка) |
+
+### 6.4. Корреляция и трассировка
 
 ```
-[1] start ivanov cmp-1 -> accepted | declared   (состояние: null -> declared)
-[3] action petrov cmp-1 submit -> rejected | editing   (требуется роль developer)
+command_id  ──┬── запись команды (emitted_events: [E1, E2])
+              ├── доставка E1 (caused_by_event = null, emitted_events: [E3])
+              │        └── доставка E3 (caused_by_event = E1, emitted_events: [])
+              └── доставка E2 (caused_by_event = null, …)
 ```
+
+* Успех источника и отказ получателя — **две разные записи**: первая — `command` (или `event` родителя) с `result: accepted`, вторая — `event` с `result: rejected` и причиной.
+* `command_id` — **идентификатор корреляции** (`correlationId`): он одинаков у команды и у всех доставок, порождённых её цепочкой, поэтому всю цепочку можно выбрать по одному значению.
+* `event_id` — идентификатор конкретного сообщения; `caused_by_event` ссылается на `event_id` родителя, а не на команду.
+* `emitted_events` + `caused_by_event` восстанавливают дерево порождения без дополнительных полей.
+
+### 6.5. Требования к реализации журнала
+
+* `JsonLinesLog` открывает файл в режиме перезаписи при старте и пишет по строке на запись с `flush()`.
+* `MemoryLog` хранит `List<AuditEntry>`; в тестах подменяет файловый журнал без изменения обработчика.
+* Порядок строк детерминирован: команда → её доставки в порядке FIFO.
+* Запись всегда валидный JSON-объект в одной строке; `null`-поля допустимы.
+* `result` использует имена `accepted` / `rejected` / `error` (как в 3-1-1).
 
 ---
 
-## 6. Диаграммы классов программы
+## 7. Диаграммы классов программы
 
-### 6.1. Данные предметной области и конечный автомат
+### 7.0. Пакеты и размещение новых классов
+
+| Пакет | Классы | Что добавлено в 3-1-2 |
+|---|---|---|
+| `ru.etu.mopis` | `Main` | вывод строк доставок; идентификаторов предметной области нет |
+| `ru.etu.mopis.config` | `ConfigurationLoader`, `ConditionCompiler`, `ApplicationModel` | чтение `links`, предикатов `process`, блоков `emit`, поиск `process*.yaml`, проверка имён агрегаторов |
+| `ru.etu.mopis.type` | `ParamType`, `Param`, `ObjectClass`, `ClassRegistry`, `Obj`, `ObjectRepository` | `Obj.links`, `targets`, `hasLink` |
+| `ru.etu.mopis.user` | `User`, `UserDirectory` | без изменений |
+| `ru.etu.mopis.fsm` | `State`, `ActionDef`, `Transition`, `TransitionRule`, `EventTransition`, `EmitSpec`, `StateMachine`, `TemplateCatalog`, `ProcessInstance`, `ProcessEngine` | событийные переходы, `emit`, `lastActionId`, FIFO-очередь, `ActResult` |
+| `ru.etu.mopis.event` | `EventMessage`, `EventDelivery`, `EventQueue` | очередь сообщений и результат доставки |
+| `ru.etu.mopis.expr` | `Expression`, `Or`, `And`, `Not`, `Always`, `ParamPredicate`, `ClassPredicate`, `LinkedProcessPredicate`, `EvalContext` | `LinkedProcessPredicate`, `ProcessLookup` в контексте |
+| `ru.etu.mopis.aggregate` | `Aggregate`, `AllAggregate`, `AnyAggregate`, `AggregateRegistry` | Strategy агрегирования результатов по связи |
+| `ru.etu.mopis.command` | `Command`, `StartCommand`, `ActionCommand`, `CommandMessage`, `CommandResult`, `ProcessService` | `command_id`, публикация записей событий |
+| `ru.etu.mopis.audit` | `AuditLog`, `AuditEntry`, `CommandEntry`, `EventEntry`, `EntryType`, `JsonLinesLog`, `MemoryLog` | две разновидности записей |
+| `ru.etu.mopis.error` | `CommandOutcome`, `CommandException`, `RejectedException`, `AmbiguousTransitionException`, `ConfigurationException` | без изменений |
+
+### 7.1. Данные, шаблон, экземпляр и события
 
 ```mermaid
 classDiagram
     direction TB
 
-    class ParamType {
-        <<enumeration>>
-        INTEGER
-        DECIMAL
-        STRING
+    class Obj {
+        +id : String
+        +classId : String
+        +values : Map~String,Object~
+        +links : Map~String,List~
+        +value(paramId) Object
+        +targets(linkName) List~String~
+        +hasLink(linkName) boolean
+    }
+
+    class ObjectClass {
+        +id : String
+        +title : String
+        +parentId : optional String
+        +ownParams : Map~Param~
+    }
+
+    class ClassRegistry {
+        +params(classId) Map~Param~
+        +isInstanceOf(classId, targetClassId) boolean
+        +param(classId, paramId) optional Param
     }
 
     class Param {
@@ -813,56 +999,32 @@ classDiagram
         +max : optional BigDecimal
         +defaultValue : optional Object
         +hasDefault : boolean
-        +bounds() optional Range
         +coerce(raw) Object
     }
 
-    class ObjectClass {
-        +id : String
-        +title : String
-        +parentId : optional String
-        +ownParams : Map~Param~
-        +ownParam(id) optional Param
-    }
-
-    class ClassRegistry {
-        -classes : Map~ObjectClass~
-        +require(id) ObjectClass
-        +params(classId) Map~Param~
-        +isInstanceOf(classId, targetClassId) boolean
-    }
-
-    class Obj {
-        +id : String
-        +classId : String
-        +values : Map~Object~
-        +value(paramId) optional Object
-    }
-
     class ObjectRepository {
-        -objects : Map~Obj~
         +require(id) Obj
         +find(id) optional Obj
         +all() List~Obj~
     }
 
-    class User {
-        +id : String
-        +name : String
-        +roles : Set~String~
-        +hasAnyRole(roles) boolean
-    }
-
-    class UserDirectory {
-        -roles : Map~String~
-        -users : Map~User~
-        +require(id) User
-        +requireRole(id) String
+    class StateMachine {
+        +processId : String
+        +classId : String
+        +createRoles : Set~String~
+        +states : Map~State~
+        +actions : Map~ActionDef~
+        +transitions : List~Transition~
+        +eventTransitions : List~EventTransition~
+        +actionTable : Map~Transitions~
+        +eventTable : Map~EventTransitions~
+        +initialState() State
+        +transitionsFrom(stateId, actionId) List~Transition~
+        +eventTransitionsFrom(stateId, eventName) List~EventTransition~
     }
 
     class State {
         +id : String
-        +title : String
         +initial : boolean
         +final : boolean
         +roles : Set~String~
@@ -874,33 +1036,30 @@ classDiagram
         +title : String
     }
 
-    class Transition {
+    class TransitionRule {
+        <<interface>>
         +sourceId : String
-        +actionId : String
         +targetId : String
         +condition : Expression
+        +emissions : List~EmitSpec~
         +isApplicable(obj, ctx) boolean
     }
 
-    class StateMachine {
-        +processId : String
-        +title : String
-        +classId : String
-        +createRoles : Set~String~
-        +states : Map~State~
-        +actions : Map~ActionDef~
-        +transitions : List~Transition~
-        +table : Map~Transitions~
-        +initialState() State
-        +state(id) State
-        +transitionsFrom(stateId, actionId) List~Transition~
-        +canCreate(user) boolean
+    class Transition {
+        +actionId : String
+        +isApplicable(obj, ctx) boolean
     }
 
-    class TemplateCatalog {
-        -byClass : Map~StateMachine~
-        +register(machine) void
-        +forClass(classId) optional StateMachine
+    class EventTransition {
+        +eventName : String
+        +sourceLinkId : String
+        +allowsSender(recipientObj, sourceId) boolean
+        +isApplicable(obj, ctx) boolean
+    }
+
+    class EmitSpec {
+        +eventName : String
+        +linkName : String
     }
 
     class ProcessInstance {
@@ -908,7 +1067,46 @@ classDiagram
         +classId : String
         +processId : String
         +stateId : String
-        +moveTo(stateId) void
+        +lastActionId : optional String
+        +applyUserAction(targetStateId, actionId) void
+        +applyEvent(targetStateId) void
+    }
+
+    class EventMessage {
+        +messageId : String
+        +eventName : String
+        +sourceObjectId : String
+        +recipientObjectId : String
+        +commandId : String
+        +causedByEventId : optional String
+    }
+
+    class EventDelivery {
+        +eventId : String
+        +eventName : String
+        +commandId : String
+        +causedByEventId : optional String
+        +sourceObjectId : String
+        +recipientObjectId : String
+        +stateBefore : optional String
+        +stateAfter : optional String
+        +outcome : CommandOutcome
+        +reason : optional String
+        +emittedEventIds : List~String~
+    }
+
+    class ProcessSnapshot {
+        +objectId : String
+        +stateId : String
+        +lastActionId : optional String
+    }
+
+    class ActResult {
+        +stateBefore : optional String
+        +stateAfter : String
+        +lastActionId : optional String
+        +emittedEventIds : List~String~
+        +deliveries : List~EventDelivery~
     }
 
     class ProcessEngine {
@@ -917,48 +1115,56 @@ classDiagram
         -users : UserDirectory
         -templates : TemplateCatalog
         -running : Map~ProcessInstance~
+        -queue : Deque~EventMessage~
         +start(user, objectId) ProcessInstance
-        +act(user, objectId, actionId) ProcessInstance
-        +instanceOf(objectId) optional ProcessInstance
+        +act(user, objectId, actionId) ActResult
+        +snapshot(objectId) optional ProcessSnapshot
+        +pendingEvents() int
         +stateOf(objectId) optional String
+        -deliver(message) EventDelivery
+        -drainQueue(commandId) List~EventDelivery~
     }
 
-    class Expression {
-        <<interface>>
-        +eval(obj, ctx) boolean
+    class TemplateCatalog {
+        +register(machine) void
+        +forClass(classId) optional StateMachine
+        +requireForClass(classId) StateMachine
+        +all() Map~StateMachine~
     }
 
     Obj "0..*" o-- "1" ObjectClass : тип объекта
+    Obj "0..*" --> "0..*" Obj : links (направленные связи)
     ObjectClass "0..*" --> "0..1" ObjectClass : parent
     ObjectClass "1" *-- "0..*" Param : собственные параметры
     ClassRegistry "1" o-- "0..*" ObjectClass : объединяет описания
     ObjectRepository "1" o-- "0..*" Obj : загруженные объекты
-    UserDirectory "1" *-- "0..*" User : пользователи
-    ProcessEngine "1" --> "0..*" ProcessInstance : запущенные процессы
-    ProcessEngine ..> ClassRegistry
-    ProcessEngine ..> ObjectRepository
-    ProcessEngine ..> UserDirectory
-    ProcessEngine ..> TemplateCatalog : ищет шаблон класса
     TemplateCatalog "1" o-- "0..*" StateMachine : не более одного на класс
-    ProcessInstance "0..*" --> "1" Obj : объект по objectId
-    ProcessInstance "0..*" --> "1" StateMachine : шаблон по classId
-    ProcessInstance "0..*" --> "1" State : текущее состояние
     StateMachine "1" *-- "1..*" State : состояния
     StateMachine "1" *-- "1..*" ActionDef : действия
-    StateMachine "1" *-- "0..*" Transition : переходы
-    Transition "0..*" --> "1" State : исходное
-    Transition "0..*" --> "1" State : целевое
-    Transition "1" *-- "0..1" Expression : корень условия (0..1 у выражения)
+    StateMachine "1" *-- "0..*" Transition : переходы по действиям
+    StateMachine "1" *-- "0..*" EventTransition : переходы по событиям
+    Transition ..|> TransitionRule
+    EventTransition ..|> TransitionRule
+    Transition "1" *-- "0..*" EmitSpec : исходящие события
+    EventTransition "1" *-- "0..*" EmitSpec : исходящие события
+    ProcessEngine "1" --> "0..*" ProcessInstance : запущенные процессы
+    ProcessInstance "0..*" --> "1" Obj : объект по objectId
+    ProcessInstance "0..*" --> "1" StateMachine : шаблон по classId
+    ProcessEngine "1" --> "0..*" EventMessage : очередь FIFO
+    ProcessEngine ..> ActResult : возвращает
+    ActResult "1" *-- "0..*" EventDelivery : попытки доставки
+    EventDelivery ..> EventMessage : результат доставки
 ```
 
-Пояснения к диаграмме:
+**Пояснения:**
 
-* `Obj` **агрегирует** общее описание типа: несколько объектов используют один `ObjectClass`. `parent` — ссылка на описание родителя в **данных**, а не наследование Java-классов.
-* `ObjectClass` **владеет** только собственными объявлениями `Param`; унаследованные остаются у родителя, а `ClassRegistry.params()` собирает действующий набор.
-* `StateMachine` **владеет** состояниями, действиями и переходами (композиция) и **не хранит** текущее состояние. Экземпляр и переходы **ссылаются** на состояния.
-* `Transition.condition` — собственный корень выражения (`Always`, если условие не задано); вложенные предикаты могут использоваться совместно в разных переходах.
+* `Obj` **агрегирует** описание типа и **ссылается** на другие объекты через `links`; обратные связи автоматически не создаются. Параметр-состав 3-1-1 и `links` — разные механизмы: первый описывается в классе, второй задаётся у готового объекта и не является параметром.
+* `StateMachine` **владеет** состояниями, действиями, переходами по действиям и переходами по событиям (композиция) и **не хранит** текущее состояние.
+* `TransitionRule` — общий контракт двух видов переходов: исходное состояние, целевое состояние, условие, список `emit`. `Transition` добавляет `actionId`, `EventTransition` — `eventName` и `sourceLinkId`.
+* `ProcessInstance` — единственный носитель изменяемого состояния процесса: `stateId` и `lastActionId`. Мутации выполняются только методами `applyUserAction` (состояние + последнее действие) и `applyEvent` (только состояние).
+* `EventMessage` — элемент очереди, `EventDelivery` — результат одной попытки доставки (используется и для журнала).
 
-### 6.2. Интерпретатор, команды, журнал и загрузка
+### 7.2. Интерпретатор, стратегии, команды, журнал и загрузка
 
 ```mermaid
 classDiagram
@@ -969,325 +1175,438 @@ classDiagram
         +eval(obj, ctx) boolean
     }
 
-    class Or {
-        +items : List~Expression~
-        +eval(obj, ctx) boolean
-    }
-
-    class And {
-        +items : List~Expression~
-        +eval(obj, ctx) boolean
-    }
-
-    class Not {
-        +inner : Expression
-        +eval(obj, ctx) boolean
-    }
-
+    class Or
+    class And
+    class Not
+    class Always
     class ParamPredicate {
         +paramId : String
         +operator : String
         +operand : optional Object
-        +eval(obj, ctx) boolean
     }
-
     class ClassPredicate {
         +targetClassId : String
-        +eval(obj, ctx) boolean
+    }
+    class LinkedProcessPredicate {
+        +linkName : String
+        +field : String
+        +operator : String
+        +value : String
+        +aggregate : Aggregate
     }
 
-    class Always {
-        +eval(obj, ctx) boolean
+    class Aggregate {
+        <<interface>>
+        +name() String
+        +combine(results) boolean
+    }
+    class AllAggregate
+    class AnyAggregate
+    class AggregateRegistry {
+        +standard() AggregateRegistry
+        +require(name) Aggregate
+        +names() Set~String~
     }
 
+    class ProcessLookup {
+        <<interface>>
+        +snapshot(objectId) optional ProcessSnapshot
+    }
     class EvalContext {
         +classes : ClassRegistry
         +objects : ObjectRepository
+        +processes : ProcessLookup
+    }
+
+    class ProcessSnapshot {
+        +stateId : String
+        +lastActionId : optional String
+    }
+    class ProcessEngine {
+        +act(user, objectId, actionId) ActResult
+    }
+    class ActResult {
+        +deliveries : List~EventDelivery~
     }
 
     class Command {
         <<interface>>
         +execute() CommandResult
     }
-
-    class StartCommand {
-        -engine : ProcessEngine
-        +userId : String
-        +objectId : String
-        +execute() CommandResult
-    }
-
-    class ActionCommand {
-        -engine : ProcessEngine
-        +userId : String
-        +objectId : String
-        +actionId : String
-        +execute() CommandResult
-    }
-
+    class StartCommand
+    class ActionCommand
     class CommandMessage {
         +type : String
         +userId : String
         +objectId : String
         +actionId : optional String
     }
-
     class CommandResult {
         +outcome : CommandOutcome
         +stateBefore : optional String
         +stateAfter : optional String
         +reason : optional String
+        +message : String
+        +emittedEventIds : List~String~
+        +deliveries : List~EventDelivery~
     }
 
     class ProcessService {
         -engine : ProcessEngine
         -audit : AuditLog
         +send(message) CommandResult
+        -publish(result, commandId) void
     }
 
     class AuditLog {
         <<interface>>
         +write(entry) void
     }
-
-    class JsonLinesLog {
-        -path : Path
-        -mapper : ObjectMapper
-        +write(entry) void
-    }
-
-    class MemoryLog {
-        -entries : List~AuditEntry~
-        +write(entry) void
-        +entries() List~AuditEntry~
-    }
-
     class AuditEntry {
-        +command : dict
-        +user : String
-        +object : String
-        +stateBefore : optional String
-        +stateAfter : optional String
-        +result : CommandOutcome
-        +reason : optional String
-        +toJson(mapper) dict
+        <<interface>>
+        +entryType() EntryType
+        +userId() String
+        +objectId() String
+        +actionId() String
+        +stateBefore() String
+        +stateAfter() String
+        +result() CommandOutcome
+        +reason() String
+        +emittedEventIds() List~String~
     }
-
-    class CommandOutcome {
+    class CommandEntry {
+        +commandType : String
+        +commandId : String
+    }
+    class EventEntry {
+        +eventName : String
+        +eventId : String
+        +commandId : String
+        +causedByEventId : optional String
+        +sourceObjectId : String
+        +recipientObjectId : String
+    }
+    class EntryType {
         <<enumeration>>
-        ACCEPTED
-        REJECTED
-        ERROR
+        COMMAND
+        EVENT
     }
-
-    class CommandException {
-        +outcome : CommandOutcome
-        +reason : String
-    }
-
-    class RejectedException
-    class AmbiguousTransitionException
-    class ConfigurationException
+    class JsonLinesLog
+    class MemoryLog
 
     class ConfigurationLoader {
         +load(configDir) ApplicationModel
     }
-
     class ConditionCompiler {
-        -predicates : Map~Expression~
         +compile(condition) Expression
     }
-
     class ApplicationModel {
         +classes : ClassRegistry
         +objects : ObjectRepository
         +users : UserDirectory
         +templates : TemplateCatalog
     }
-
     class Main {
         +main(args) void
         +runScript(commands) void
     }
 
-    Or --|> Expression
-    And --|> Expression
-    Not --|> Expression
-    ParamPredicate --|> Expression
-    ClassPredicate --|> Expression
-    Always --|> Expression
+    Or ..|> Expression
+    And ..|> Expression
+    Not ..|> Expression
+    Always ..|> Expression
+    ParamPredicate ..|> Expression
+    ClassPredicate ..|> Expression
+    LinkedProcessPredicate ..|> Expression
 
-    Or "1" o-- "1..*" Expression : дизъюнкты ИЛИ
-    And "1" o-- "1..*" Expression : конъюнкты И
-    Not "1" o-- "1" Expression : отрицаемый элемент
-
+    AllAggregate ..|> Aggregate
+    AnyAggregate ..|> Aggregate
+    AggregateRegistry "1" o-- "1..*" Aggregate : имя и стратегия
+    LinkedProcessPredicate "0..*" --> "1" Aggregate : стратегия из конфигурации
+    LinkedProcessPredicate ..> EvalContext : снимки связанных процессов
     ParamPredicate ..> EvalContext : значение и описание параметра
     ClassPredicate ..> EvalContext : принадлежность классу
+    EvalContext "1" --> "1" ProcessLookup : поиск запущенных процессов
+    ProcessLookup ..> ProcessSnapshot : снимок состояния и решения
+    ProcessEngine ..|> ProcessLookup
 
     StartCommand ..|> Command
     ActionCommand ..|> Command
-    StartCommand "0..*" --> "1" ProcessEngine : получатель
-    ActionCommand "0..*" --> "1" ProcessEngine : получатель
-
+    ActionCommand ..> ActResult : результат act
     ProcessService "1" --> "1" AuditLog : внедрённый журнал
     ProcessService ..> CommandMessage : разбирает
-    ProcessService ..> Command : создаёт
-    ProcessService ..> CommandResult : возвращает
-    ProcessService ..> CommandException : перехватывает и журналирует
+    ProcessService ..> CommandEntry : пишет запись команды
+    ProcessService ..> EventEntry : пишет запись каждой доставки
     Command ..> CommandResult
-    Command ..> CommandException : порождает
+    CommandResult "1" *-- "0..*" EventDelivery
 
     JsonLinesLog ..|> AuditLog
     MemoryLog ..|> AuditLog
-    AuditLog ..> AuditEntry
-    JsonLinesLog ..> AuditEntry
-
-    CommandException <|-- RejectedException
-    CommandException <|-- AmbiguousTransitionException
-    CommandResult --> CommandOutcome
-    CommandException --> CommandOutcome
+    AuditEntry <|.. CommandEntry
+    AuditEntry <|.. EventEntry
+    AuditEntry --> EntryType
 
     ConfigurationLoader ..> ConditionCompiler
+    ConfigurationLoader ..> AggregateRegistry : проверяет имена агрегаторов
     ConfigurationLoader ..> ApplicationModel
-    ConfigurationLoader ..> Expression : создаёт предикаты
     ConditionCompiler ..> Expression : строит дерево ДНФ
+    ConfigurationLoader ..> LinkedProcessPredicate : создаёт предикаты связей
     Main ..> ConfigurationLoader
     Main ..> ProcessService
     Main ..> JsonLinesLog
 ```
 
-### 6.3. Как читать диаграммы
+**Пояснения:**
 
-* **Поток команды:** `Main → CommandMessage → ProcessService.send → Command(Start|Action).execute → ProcessEngine.start/act → Transition.isApplicable → Expression.eval → CommandResult → AuditLog.write`.
-* **Выбор перехода:** `StateMachine.transitionsFrom(state, action)` возвращает кандидатов; роль проверяется по `State.roles`; условия — деревом выражений; при единственном `true` выполняется `ProcessInstance.moveTo`.
-* **Подмена журнала:** `ProcessService` зависит от интерфейса `AuditLog`; в тестах передаётся `MemoryLog`, в демонстрации — `JsonLinesLog` с потоком `logs/audit.jsonl`.
-* **Добавление нового перехода/состояния/предиката не требует изменения Java-кода** — только `process.yaml`.
+* `EvalContext` получает **третий** компонент — `ProcessLookup`. `ProcessEngine` реализует этот интерфейс, поэтому интерпретатор не зависит от конкретного движка и не имеет доступа к мутациям.
+* `ProcessSnapshot` — неизменяемый снимок (`stateId`, `lastActionId`); предикат не может изменить процесс.
+* `AuditEntry` — `sealed`-интерфейс с общими полями; `CommandEntry` и `EventEntry` — записи разных видов. Поля, неприменимые к виду записи, равны `null`; это сохраняет единый тип для `MemoryLog` и существующих проверок 3-1-1.
+* `ProcessService` создаёт `commandId`, пишет запись команды и **затем** по одной записи на каждую доставку из `CommandResult.deliveries()`.
+
+### 7.3. Изменения существующих классов и совместимость
+
+| Класс | Изменение | Совместимость |
+|---|---|---|
+| `Obj` | добавлено `links`, `targets(name)`, `hasLink(name)` | конструктор `(id, classId, values)` сохранён → пустые связи |
+| `ProcessInstance` | добавлено `lastActionId`, `applyUserAction`, `applyEvent` | конструктор `(objectId, classId, processId, stateId)` сохранён → `lastActionId = null` |
+| `Transition` | добавлен список `emissions` | конструктор из 4 аргументов сохранён → пустой список |
+| `StateMachine` | добавлены событийные переходы и `eventTransitionsFrom` | индексирование по действиям не меняется |
+| `EvalContext` | третий компонент `ProcessLookup` | конструктор из 2 аргументов сохранён → `ProcessLookup.NONE` (все предикаты связей ложны) |
+| `ProcessEngine` | очередь, `act` возвращает `ActResult`, реализует `ProcessLookup` | `start`, `stateOf`, `instanceOf` без изменений |
+| `CommandResult` | добавлены `emittedEventIds`, `deliveries` | канонический конструктор из 5 аргументов сохранён |
+| `AuditEntry` | стал `sealed`-интерфейсом | методы `commandType`, `userId`, `objectId`, `actionId`, `stateBefore`, `stateAfter`, `result`, `reason` сохранены |
+| `ConfigurationLoader` | связи, предикаты связей, `emit`/`on_event`, поиск нескольких `process*.yaml` | конфигурация из одного `process.yaml` грузится как раньше |
+| `ConditionCompiler` | без изменений | работает с расширенным словарём предикатов |
+| `Main` | печатает строки доставленных событий | идентификаторов предметной области по-прежнему нет |
+
+### 7.4. Путь обработки команды
+
+```
+Main → CommandMessage{type,user,object,action}
+   ↓
+ProcessService.send(message)
+   ├─ commandId = "cmd-" + UUID
+   ├─ command = StartCommand | ActionCommand
+   ├─ result  = command.execute()
+   │     └─ ProcessEngine.start / act
+   │           ├─ … проверки и выбор единственного перехода (§5.8)
+   │           ├─ precheck emit-связей → commit → enqueue
+   │           └─ drainQueue → List<EventDelivery>
+   ├─ audit.write(CommandEntry(…, commandId, emittedEventIds))
+   └─ for delivery in result.deliveries(): audit.write(EventEntry(…, commandId, causedByEventId))
+```
+
+### 7.5. Путь события
+
+```
+deliver(msg):
+  1. instance получателя?            нет → rejected
+  2. текущее состояние, final?       да  → rejected
+  3. eventTransitionsFrom(state, msg.eventName)?  пусто → rejected
+  4. sourceLink получателя содержит msg.sourceObjectId?  нет → rejected
+  5. condition.eval(recipientObj, ctx):  0 → rejected | >1 → error | 1 → commit
+  6. commit: applyEvent(target)   // lastActionId не меняется
+  7. enqueue emit-сообщения в хвост очереди (causedByEventId = msg.messageId)
+  8. вернуть EventDelivery (stateBefore/stateAfter, outcome, reason, emittedEventIds)
+```
 
 ---
 
-## 7. Демонстрационный сценарий
+## 8. Регрессия: сохранение функциональности 3-1-1
 
-Все команды выполняются по порядку, по одной записи журнала на команду. «До → после» — значения `state_before` → `state_after` в журнале.
+Шаблон `component_catalog_entry` (`config/process.yaml`) и объекты `cmp-*`/`itm-1` не изменяются. Его диаграмма и правила остаются прежними:
 
-| № | Пользователь | Объект | Команда | Результат | До → после | Причина / сработавшее условие |
-|:-:|---|---|---|---|---|---|
-| 1 | ivanov | cmp-1 | start | accepted | null → declared | роль `developer` в `create_roles` |
-| 2 | ivanov | cmp-1 | declare | accepted | declared → editing | `designation_filled И is_item` |
-| 3 | petrov | cmp-1 | submit | rejected | editing → editing | требуется роль `developer` |
-| 4 | ivanov | cmp-1 | submit | accepted | editing → review_kb | `designation_filled И mass_in_range` |
-| 5 | petrov | cmp-1 | return_kb | accepted | review_kb → editing | **возврат на предыдущий этап** (без условия) |
-| 6 | ivanov | cmp-1 | submit | accepted | editing → review_kb | повторная передача в КБ |
-| 7 | ivanov | cmp-1 | approve_kb | rejected | review_kb → review_kb | требуется роль `kb` |
-| 8 | petrov | cmp-1 | approve_kb | accepted | review_kb → review_to | условие выполнено |
-| 9 | sokolova | cmp-1 | approve_to | accepted | review_to → suppliers | `tech_approved` (первый дизъюнкт) |
-| 10 | kuznetsov | cmp-1 | find_suppliers | accepted | suppliers → permission | `produced И has_suppliers` (3 поставщика) |
-| 11 | petrov | cmp-1 | allow | rejected | permission → permission | требуется роль `chief_designer` |
-| 12 | sidorov | cmp-1 | allow | accepted | permission → allowed | `(P И S) ИЛИ (НЕ P И A)` — первая группа |
-| 13 | sidorov | cmp-1 | confirm_allow | accepted | allowed → permission | без условия |
-| 14 | sidorov | cmp-1 | forbid | rejected | permission → permission | условие `forbid` ложно (дополнение `allow`) |
-| 15 | sidorov | cmp-1 | allow | accepted | permission → allowed | **результат процесса: `allowed`** |
-| 16 | ivanov | cmp-heavy | start | accepted | null → declared | |
-| 17 | ivanov | cmp-heavy | declare | accepted | declared → editing | |
-| 18 | ivanov | cmp-heavy | submit | rejected | editing → editing | **`in_range`**: 320 > `max` подкласса (250) |
-| 19 | ivanov | cmp-undefined | start | accepted | null → declared | |
-| 20 | ivanov | cmp-undefined | declare | rejected | declared → declared | `designation_filled` ложно (`designation = null`) |
-| 21 | ivanov | cmp-custom | start | accepted | null → declared | |
-| 22 | ivanov | cmp-custom | declare | accepted | declared → editing | |
-| 23 | ivanov | cmp-custom | submit | accepted | editing → review_kb | масса 12.5 в диапазоне |
-| 24 | petrov | cmp-custom | approve_kb | accepted | review_kb → review_to | |
-| 25 | sokolova | cmp-custom | approve_to | accepted | review_to → suppliers | `tech_approved` |
-| 26 | kuznetsov | cmp-custom | no_production | accepted | suppliers → requirements | **`not produced`** |
-| 27 | kuznetsov | cmp-custom | supplier_refused | accepted | requirements → requirements | переход в себя |
-| 28 | kuznetsov | cmp-custom | supplier_agreed | accepted | requirements → permission | `supplier_approved` |
-| 29 | sidorov | cmp-custom | allow | accepted | permission → allowed | **вторая группа**: `not produced И supplier_approved` |
-| 30 | sidorov | cmp-custom | confirm_allow | accepted | allowed → permission | **результат: `allowed`** |
-| 31 | ivanov | cmp-explicit-null | start | accepted | null → declared | |
-| 32 | ivanov | cmp-explicit-null | declare | accepted | declared → editing | |
-| 33 | ivanov | cmp-explicit-null | submit | accepted | editing → review_kb | |
-| 34 | petrov | cmp-explicit-null | approve_kb | accepted | review_kb → review_to | |
-| 35 | sokolova | cmp-explicit-null | approve_to | accepted | review_to → suppliers | |
-| 36 | kuznetsov | cmp-explicit-null | find_suppliers | rejected | suppliers → suppliers | `suppliers_count: null` → `has_suppliers` ложно |
-| 37 | ivanov | itm-1 | start | rejected | null → null | нет шаблона для класса `item` (точное совпадение) |
-| 38 | ivanov | cmp-1 | start | rejected | allowed → allowed | процесс уже запущен (повторный запуск) |
-
-Итог: **29 принятых** и **9 отклонённых** команд, 38 записей журнала.
-
-### 7.1. Фрагмент `logs/audit.jsonl`
-
-```json
-{"command":{"type":"start","user":"ivanov","object":"cmp-1"},"user":"ivanov","object":"cmp-1","state_before":null,"state_after":"declared","result":"accepted","reason":null}
-{"command":{"type":"action","user":"petrov","object":"cmp-1","action":"submit"},"user":"petrov","object":"cmp-1","state_before":"editing","state_after":"editing","result":"rejected","reason":"требуется роль developer в состоянии editing"}
-{"command":{"type":"action","user":"sidorov","object":"cmp-1","action":"allow"},"user":"sidorov","object":"cmp-1","state_before":"permission","state_after":"allowed","result":"accepted","reason":null}
-{"command":{"type":"action","user":"kuznetsov","object":"cmp-explicit-null","action":"find_suppliers"},"user":"kuznetsov","object":"cmp-explicit-null","state_before":"suppliers","state_after":"suppliers","result":"rejected","reason":"условие перехода не выполнено"}
-{"command":{"type":"start","user":"ivanov","object":"itm-1"},"user":"ivanov","object":"itm-1","state_before":null,"state_after":null,"result":"rejected","reason":"нет шаблона процесса для класса item"}
+```mermaid
+stateDiagram-v2
+    [*] --> declared
+    declared --> editing : declare
+    editing --> review_kb : submit
+    review_kb --> editing : return_kb
+    review_kb --> review_to : approve_kb
+    review_to --> editing : return_to
+    review_to --> suppliers : approve_to
+    suppliers --> permission : find_suppliers
+    suppliers --> requirements : no_production
+    requirements --> requirements : supplier_refused
+    requirements --> permission : supplier_agreed
+    permission --> allowed : allow
+    permission --> forbidden : forbid
+    allowed --> permission : confirm_allow
+    forbidden --> permission : confirm_forbid
 ```
 
-Точные тексты `reason` спецификацией не фиксируются (кроме требований «понятно» и «непусто»); тесты проверяют `result`, `state_before`, `state_after` и непустой `reason` у отказов.
+| Что проверяется | Ожидание |
+|---|---|
+| Наследование и переопределение `mass` (250 у `component`, 1000 у `item`) | `cmp-heavy` (`mass=320`) не проходит `mass_in_range` → `submit` отклонён |
+| `default` и явный `null` | `cmp-undefined`: `mass=0.5`; `cmp-explicit-null`: `suppliers_count=null` → `has_suppliers` ложно |
+| Предикат класса `is_item` | истинен для `component` как подкласса `item` |
+| Шаблон только для точного класса | `start` для `itm-1` (класс `item`) отклонён |
+| Роли, ДНФ, `not`, `in_range`, неоднозначность | без изменений |
+| Журнал | на каждую команду одна запись `entry_type: "command"`; первые семь полей — прежние `command`, `user`, `object`, `state_before`, `state_after`, `result`, `reason` |
+| `lastActionId` | у процессов `component` заполняется успешными действиями, но ни один предикат его не использует — поведение не меняется |
 
-### 7.2. Запуск
+Дополнительно: отсутствие поля `links` у объекта не ломает загрузку, а предикаты связей, если бы они появились в шаблоне `component`, давали бы `false` (связей нет).
+
+**Единственная необходимая правка существующего теста 3-1-1.** Проверка «порядок полей записи равен ровно семи полям» (`AuditLogTest.jsonLinesLogFormat`) должна стать проверкой «**первые** семь полей совпадают с прежним набором»: после `reason` в записи команды следуют `entry_type`, `command_id`, `emitted_events`. Проверки `state_before`, `state_after`, `result`, `reason`, числа строк и поведения отказов не меняются. Это расширение формата, а не изменение семантики прежних полей.
+
+---
+
+## 9. Демонстрационный сценарий
+
+Блок 3-1-1 (38 команд, §8) выполняется первым без изменений. Ниже — блок взаимодействия. «До → после» — значения `state_before` → `state_after`; в колонке «События» — попытки доставки, порождённые командой.
+
+| № | Пользователь | Объект | Команда | Результат | До → после | События / пояснение |
+|:-:|---|---|---|---|---|---|
+| 1 | morozov | order-1 | start | accepted | null → preparing | `last_action = null` |
+| 2 | volkova | company-1 | start | accepted | null → checking | |
+| 3 | morozov | order-1 | submit | rejected | preparing → preparing | `customer_verified` ложно (checking), `customer_approved` ложно (`last_action` пуст) |
+| 4 | volkova | company-1 | approve | accepted | checking → verified | `last_action = approve` |
+| 5 | morozov | order-1 | submit | accepted | preparing → ready | **повтор команды после изменения связанного процесса** |
+| 6 | morozov | order-1 | return | accepted | ready → preparing | ручной возврат, без условия; `last_action = return` |
+| 7 | morozov | order-1 | submit | accepted | preparing → ready | |
+| 8 | volkova | company-1 | revise | accepted | verified → checking | `last_action = revise`; **emit** `customer_changed` → `order-1` |
+| 8.1 | — | order-1 | (событие `customer_changed`) | accepted | ready → preparing | автоматический переход, `last_action` не меняется |
+| 9 | volkova | company-1 | approve | accepted | checking → verified | `last_action = approve` |
+| 10 | morozov | order-1 | submit | accepted | preparing → ready | |
+| 11 | morozov | order-1 | confirm | accepted | ready → done | **результат процесса**, `last_action = confirm` |
+| 12 | volkova | company-1 | revise | accepted | verified → checking | источник зафиксирован; **emit** `customer_changed` → `order-1` |
+| 12.1 | — | order-1 | (событие `customer_changed`) | **rejected** | done → done | «процесс получателя завершён»; источник **не откатывается** |
+| 13 | morozov | order-1 | submit | rejected | done → done | из конечного состояния действия не выполняются |
+| 14 | morozov | order-heavy | start | accepted | null → preparing | |
+| 15 | morozov | order-heavy | submit | rejected | preparing → preparing | `amount = 150000` вне диапазона 1…100000 |
+| 16 | morozov | order-unlinked | start | accepted | null → preparing | |
+| 17 | morozov | order-unlinked | submit | rejected | preparing → preparing | связи `customer` нет → предикат ложен |
+| 18 | morozov | order-unlinked | cancel | rejected | preparing → preparing | **emit**: связи `customer` нет → переход отклонён, событий нет |
+| 19 | morozov | order-orphan | start | accepted | null → preparing | |
+| 20 | morozov | order-orphan | submit | rejected | preparing → preparing | процесс `company-9` не запущен → предикат ложен |
+| 21 | morozov | order-orphan | cancel | accepted | preparing → cancelled | **emit** `order_cancelled` → `company-9` |
+| 21.1 | — | company-9 | (событие `order_cancelled`) | **rejected** | null → null | «процесс получателя не запущен»; заказ остаётся `cancelled` |
+| 22 | morozov | order-3 | start | accepted | null → preparing | |
+| 23 | volkova | company-3 | start | accepted | null → checking | |
+| 24 | volkova | company-3 | approve | accepted | checking → verified | |
+| 25 | morozov | order-3 | cancel | accepted | preparing → cancelled | **emit** `order_cancelled` → `company-3` |
+| 25.1 | — | company-3 | (событие `order_cancelled`) | accepted | verified → checking | обработчик выполнен, `last_action` остаётся `approve`; **emit** `customer_changed` → `order-3` (в **хвост** очереди) |
+| 25.2 | — | order-3 | (событие `customer_changed`) | **rejected** | cancelled → cancelled | цепочка завершается: получатель в конечном состоянии |
+| 26 | morozov | order-multi | start | accepted | null → preparing | |
+| 27 | morozov | order-multi | submit | rejected | preparing → preparing | `customer = [company-1, company-2]`: `company-2` не запущен → `all` ложно; сумма 50000 > `small_amount`, поэтому ускоренная группа тоже ложна |
+| 28 | volkova | company-1 | approve | accepted | checking → verified | |
+| 29 | morozov | order-multi | submit | rejected | preparing → preparing | `company-2` не запущен → `all` ложно; сумма велика → вторая группа ложна |
+| 30 | volkova | company-2 | start | accepted | null → checking | |
+| 31 | volkova | company-2 | approve | accepted | checking → verified | |
+| 32 | morozov | order-multi | submit | accepted | preparing → ready | оба связанных процесса проверены и одобрили — сработала первая группа (`all`) |
+| 33 | morozov | order-quick | start | accepted | null → preparing | `amount = 700` → `small_amount` истинно |
+| 34 | morozov | order-quick | submit | rejected | preparing → preparing | `company-4` и `company-5` не запущены → `all` и `any` ложны |
+| 35 | volkova | company-4 | start | accepted | null → checking | |
+| 36 | volkova | company-4 | approve | accepted | checking → verified | `last_action = approve` |
+| 37 | morozov | order-quick | submit | accepted | preparing → ready | **вторая группа (`any`)**: `company-5` не запущен (`all` ложно), но `company-4` одобрил |
+| 38 | morozov | order-2 | start | accepted | null → preparing | |
+| 39 | morozov | order-2 | submit | accepted | preparing → ready | |
+| 40 | volkova | company-2 | revise | accepted | verified → checking | **emit** `customer_changed` → `company-2.orders = [order-2]` (в `order-multi` сообщение не уходит — связи направленные) |
+| 40.1 | — | order-2 | (событие `customer_changed`) | accepted | ready → preparing | |
+| 41 | morozov | order-2 | cancel | accepted | preparing → cancelled | **emit** `order_cancelled` → `company-2` |
+| 41.1 | — | company-2 | (событие `order_cancelled`) | **rejected** | checking → checking | в состоянии `checking` нет обработчика `order_cancelled`; источник не откатывается |
+
+Итог: **41 команда** — 32 принятых, 9 отклонённых; **7 записей событий** (3 принятых, 4 отклонённых). Всего 48 строк журнала: 41 запись `command` + 7 записей `event`.
+
+### 9.1. Фрагмент `logs/audit.jsonl`
+
+```json
+{"command":{"type":"action","user":"morozov","object":"order-1","action":"submit"},"user":"morozov","object":"order-1","state_before":"preparing","state_after":"preparing","result":"rejected","reason":"условие перехода не выполнено","entry_type":"command","command_id":"cmd-1f0c0a2e","emitted_events":[]}
+{"command":{"type":"action","user":"volkova","object":"company-1","action":"revise"},"user":"volkova","object":"company-1","state_before":"verified","state_after":"checking","result":"accepted","reason":null,"entry_type":"command","command_id":"cmd-7b31d5c4","emitted_events":["evt-2a90"]}
+{"entry_type":"event","event":"customer_changed","event_id":"evt-2a90","command_id":"cmd-7b31d5c4","caused_by_event":null,"source":"company-1","recipient":"order-1","state_before":"ready","state_after":"preparing","result":"accepted","reason":null,"emitted_events":[]}
+{"command":{"type":"action","user":"morozov","object":"order-unlinked","action":"cancel"},"user":"morozov","object":"order-unlinked","state_before":"preparing","state_after":"preparing","result":"rejected","reason":"связь customer для emit order_cancelled отсутствует или пуста","entry_type":"command","command_id":"cmd-40b2f7aa","emitted_events":[]}
+{"command":{"type":"action","user":"morozov","object":"order-orphan","action":"cancel"},"user":"morozov","object":"order-orphan","state_before":"preparing","state_after":"cancelled","result":"accepted","reason":null,"entry_type":"command","command_id":"cmd-9e55c1d3","emitted_events":["evt-6c14"]}
+{"entry_type":"event","event":"order_cancelled","event_id":"evt-6c14","command_id":"cmd-9e55c1d3","caused_by_event":null,"source":"order-orphan","recipient":"company-9","state_before":null,"state_after":null,"result":"rejected","reason":"процесс получателя не запущен","emitted_events":[]}
+{"command":{"type":"action","user":"morozov","object":"order-3","action":"cancel"},"user":"morozov","object":"order-3","state_before":"preparing","state_after":"cancelled","result":"accepted","reason":null,"entry_type":"command","command_id":"cmd-b18e0d41","emitted_events":["evt-5f37"]}
+{"entry_type":"event","event":"order_cancelled","event_id":"evt-5f37","command_id":"cmd-b18e0d41","caused_by_event":null,"source":"order-3","recipient":"company-3","state_before":"verified","state_after":"checking","result":"accepted","reason":null,"emitted_events":["evt-8d02"]}
+{"entry_type":"event","event":"customer_changed","event_id":"evt-8d02","command_id":"cmd-b18e0d41","caused_by_event":"evt-5f37","source":"company-3","recipient":"order-3","state_before":"cancelled","state_after":"cancelled","result":"rejected","reason":"процесс получателя завершён","emitted_events":[]}
+```
+
+Точные тексты `reason` спецификацией не фиксируются (кроме требований «понятно» и «непусто»); тесты проверяют `entry_type`, `result`, `state_before`, `state_after`, наличие причины у отказов и корреляцию `command_id` / `event_id` / `caused_by_event`.
+
+### 9.2. Запуск
 
 ```bash
 mvn clean compile
 mvn exec:java                                   # выполняет config/demo.yaml, пишет logs/audit.jsonl
-mvn exec:java -Dexec.args="start ivanov cmp-1"  # одна команда из argv
+mvn exec:java -Dexec.args="start morozov order-1"
 mvn test
 ```
 
-Отдельные команды из argv позволяют продемонстрировать любой шаг вручную; демонстрация из `demo.yaml` воспроизводима и не содержит предметных данных в Java-коде.
-
 ---
 
-## 8. Обязательные тестовые сценарии (для `tester-qa`)
+## 10. Обязательные тестовые сценарии (для `tester-qa`)
+
+Тесты используют `MemoryLog` (без файла) и `JsonLinesLog` с временным файлом (`@TempDir`); состояние проверяется через `ProcessEngine.stateOf(...)`, решение — через снимок экземпляра. Все сценарии 3-1-1 сохраняются как регрессия.
 
 | ID | Сценарий | Вход | Ожидание |
 |---|---|---|---|
-| T1 | Основной маршрут до результата | `demo.yaml` №1–15 (`cmp-1`) | итоговое состояние `allowed`; приняты команды №1,2,4,5,6,8–10,12,13,15; отклонены №3,7,11,14; 15 записей журнала |
-| T2 | Возврат на предыдущий этап | №5 `return_kb`, а также `return_to` на `cmp-1`-подобном объекте | `review_kb → editing` (`review_to → editing`), состояние изменилось, запись `accepted` |
-| T3 | Отказ по роли | №3 (petrov `submit` в `editing`), №7 (ivanov `approve_kb`), №11 (petrov `allow`) | `result = rejected`, `state_before == state_after`, состояние процесса не изменилось |
-| T4 | Отказ по условию | №18 (`cmp-heavy` `submit`), №20 (`cmp-undefined` `declare`), №36 (`cmp-explicit-null` `find_suppliers`) | `rejected`, состояние не изменилось, `reason` непустой |
-| T5 | Наследование и переопределение | `cmp-heavy` (`mass 320`), `itm-1` | 320 вне диапазона `component` (≤250), но в диапазоне `item` (≤1000) → `submit` отклонён; `itm-1` не имеет шаблона → `start` отклонён |
-| T6 | `default` и явный `null` | `cmp-undefined`, `cmp-explicit-null` | `cmp-undefined`: `mass = 0.5`, `is_produced = "no"`, `designation = null`; `cmp-explicit-null`: `suppliers_count = null` (не 0) |
-| T7 | Предикат класса | `cmp-1` на переходе `declare` | `is_item` истинен для `component` (подкласс `item`) → переход выполнен |
-| T8 | Повторный запуск | №38 | `rejected`, `state_before == state_after == allowed` |
-| T9 | Неоднозначный переход (опционально) | тестовый YAML с двумя переходами, чьи условия истинны | `result = error`, состояние не изменилось |
-| T10 | Журнал | все команды | на каждую команду ровно одна строка JSONL; поля `command`, `user`, `object`, `state_before`, `state_after`, `result`, `reason`; файл парсится Jackson; `MemoryLog.entries().size()` равно числу команд |
-
-Тесты используют `MemoryLog` (без файла) и `JsonLinesLog` с временным файлом (`@TempDir`); состояние процесса проверяется через `ProcessEngine.stateOf(...)`.
+| T1 | Условие по состоянию связанного процесса | `order-1` + `company-1`; `submit` при `checking` | `rejected`, `preparing`, причина непустая |
+| T2 | Условие по последнему действию, повтор команды | после `approve` повторить `submit` | `accepted`, `ready`; `last_action` заказчика `= approve` |
+| T3 | `last_action == null` | `submit` при запущенном заказчике без действий | `rejected`; отдельно проверить, что `!=` при `null` тоже `false` (временная конфигурация с `operator: '!='`) |
+| T4 | Пустая и отсутствующая связь | `order-unlinked`, `submit` | `rejected`, `false` для `all` и `any`; `not` даёт `true` |
+| T5 | Незапущенный связанный процесс | `order-orphan` без процесса `company-9` | `rejected`, состояние не изменилось |
+| T6 | Агрегатор `all` над двумя связями | `order-multi` (`customer = [company-1, company-2]`), второй процесс не запущен | `rejected`; после `approve` у обоих — `accepted` |
+| T7 | Агрегатор `any` на той же связи | `order-quick` (`amount=700`, `customer = [company-4, company-5]`), запущен только `company-4` и одобрил | `customer_verified`/`customer_approved` (`all`) ложны, `quick_approved` (`any`) истинен → `submit` принят, `ready` |
+| T8 | Порождение события успешным переходом | `revise` у `company-1`, заказ в `ready` | источник `verified` затем `checking`; запись `event` `accepted`; получатель `ready` затем `preparing` |
+| T9 | Отсутствие событий при отказе источника | `cancel` у `order-unlinked`; `submit` с невыполненным условием; действие без роли | записей `event` нет, состояние не изменилось |
+| T10 | Отказ доставки | получатель не запущен (`company-9`); получатель в конечном состоянии; отправитель не в связи `source`; нет обработчика; условие ложно | запись `event` с `rejected` и причиной; источник остаётся в новом состоянии; остальные получатели получают свои сообщения |
+| T11 | Ошибка доставки | временная конфигурация с двумя подходящими `on_event`-переходами | запись `event` с `error`, получатель не изменён |
+| T12 | Цепочка и FIFO | `cancel` у `order-3` (`order_cancelled` → `company-3` → `customer_changed` → `order-3`) | два сообщения обработаны по порядку; второе имеет `caused_by_event` первого |
+| T13 | Журнал | демонстрационный блок `demo.yaml` | 41 запись `command` + 7 `event` (48 строк); каждая команда — ровно одна запись; JSON парсится Jackson; у записи команды первые поля — `command`, `user`, `object`, `state_before`, `state_after`, `result`, `reason`, затем `entry_type`, `command_id`, `emitted_events` |
+| T14 | Корреляция | любая команда с событием | `event.command_id` совпадает с `command_id` команды; `event_id` входит в её `emitted_events` |
+| T15 | Неизменность состояния при отказе | любые отказы | `state_before == state_after`; `last_action` не меняется |
+| T16 | Загрузка конфигурации | каталог `config/` | три шаблона (`component`, `order`, `company`), по одному на класс |
+| T17 | Ошибки конфигурации | временные YAML | неизвестный агрегатор, `aggregate` у предиката параметра, `action` + `on_event` одновременно, `on_event` без `source`, два шаблона на класс → `ConfigurationException` |
+| T18 | Регрессия 3-1-1 | все прежние тесты | проходят; единственное ожидаемое изменение — проверка порядка полей журнала учитывает три добавленных поля **после** прежних семи |
+| T19 | Оператор `!=` по состоянию связи | после §9 шага 41 (`order-2` в `cancelled`): `approve` у `company-2`, затем `revise` | `orders_not_cancelled` ложно → `revise` отклонён, `company-2` остаётся в `verified`; событий нет |
 
 ---
 
-## 9. Трассировка требований задания
+## 11. Трассировка требований `task_3-1-2.md`
 
 | Пункт задания | Где реализовано |
 |---|---|
-| §2.1 классы, параметры, `min`/`max`/`default` | `config/classes.yaml`, `Param`, `ObjectClass` |
-| §2.1 наследование (`parent`, переопределение) | `ClassRegistry.params`, `isInstanceOf`; `mass` у `component` |
-| §2.1 `default` только для пропущенных полей | `ConfigurationLoader` (`containsKey` → `null` сохраняется) |
-| §2.1 пользователи и роли, «достаточно одной роли» | `User`, `UserDirectory`, `User.hasAnyRole` |
-| §2.1 один шаблон на класс, точное совпадение `class` | `TemplateCatalog`, `ProcessEngine.start` (шаг 3) |
-| §2.1 одно начальное состояние, роли состояний | `StateMachine.initialState`, `State.roles` |
-| §2.2 операторы `filled`, `=`, `!=`, `<`, `<=`, `>`, `>=`, `in_range` | `ParamPredicate` (§5.2) |
-| §2.2 предикат класса | `ClassPredicate` + `ClassRegistry.isInstanceOf` |
-| §2.2 ДНФ, `not`, переход без условия | `ConditionCompiler`, `Or`/`And`/`Not`/`Always` |
-| §2.2 незаданное значение → `false` | `ParamPredicate.eval` (проверка `null` первой) |
-| §2.3 `start` и `action`, причины отказа | `StartCommand`, `ActionCommand`, `ProcessEngine` |
-| §2.3 неоднозначность → ошибка, состояние не меняется | `AmbiguousTransitionException` (шаг 7 `act`) |
-| §2.4 запись каждой команды, JSONL, поля | `ProcessService.send`, `AuditEntry`, `JsonLinesLog` |
-| §2.4 отказ не меняет состояние | единственная мутация — `ProcessInstance.moveTo` |
-| §3 вариант 1, роли по этапам, И/ИЛИ/`not`/диапазон | §2.1–§2.5, `config/process.yaml` |
-| §5 паттерны: Type Object, FSM, Interpreter, Command, Strategy*, DI | §5.1, §6 (`*` Strategy не требуется без составности) |
-| §5.6 единая точка логирования, внедрение `AuditLog` | `ProcessService(engine, auditLog)`, `MemoryLog` в тестах |
+| §2 «Связи объектов»: направленная именованная связь, список id, отсутствие автоматической обратной связи | `Obj.links`, `obj.targets(name)`, `objects.yaml` (`links`), §2.2, §5.1 |
+| §2 «Условия»: состояние и последнее успешное действие связанного процесса | `ProcessInstance.lastActionId`, `LinkedProcessPredicate`, §5.2–§5.3 |
+| §2 «Условия»: `=` и `!=` в предикате, проверка для каждого объекта связи | `LinkedProcessPredicate.eval`, §5.3 |
+| §2 «Условия»: незапущенный процесс → ложь; `last_action = null` → ложь даже для `!=` | §5.3 (шаги 3–4) |
+| §2 «Условия»: агрегатор `all`/`any`, обязательное поле `aggregate` | `Aggregate`, `AllAggregate`, `AnyAggregate`, `AggregateRegistry`, §5.4 |
+| §2 «Условия»: пустая связь → весь предикат ложен, в том числе с `all` | §5.3 (шаг 2) |
+| §2 «Условия»: `not` к итоговому результату, вхождение в ту же ДНФ | `Not`, `ConditionCompiler`, §5.3, §5.4 |
+| §2 «Условия»: после изменения связанного процесса команду повторяют | сценарий §9, шаги 3–5 |
+| §2 «События»: `emit` с именем события и именем связи; сообщение каждому получателю | `EmitSpec`, `EventMessage`, §5.5 |
+| §2 «События»: отсутствие/пустота связи источника → исходный переход отклоняется | §5.8 (шаг 10), §5.5 (шаг 1) |
+| §2 «События»: получатель не запущен → отказ при доставке, источник не откатывается | `ProcessEngine.deliver`, §5.6, §5.7 |
+| §2 «События»: `on_event`, `source`, целевое состояние, необязательное условие | `EventTransition`, §5.6 |
+| §2 «События»: проверка отправителя по связи **у получателя** | `EventTransition.sourceLinkId`, §5.6 (шаг 4) |
+| §2 «События»: 0 переходов → отказ, >1 → ошибка, получатель не меняется | §5.6 (шаг 6–7) |
+| §2 «События»: роли для событий не проверяются | §5.6 |
+| §2 «События»: FIFO, после шага источника и до следующей команды, новые сообщения в конец | `Deque<EventMessage>`, §5.7 |
+| §2 «События»: отказ доставки не отменяет источник и не мешает другим получателям | §5.7 |
+| §2 «События»: повторной доставки нет; очередь не сохраняется | §5.7 |
+| §2 «Результаты и лог»: каждая попытка обработки события, поля и причина | `EventEntry`, §6.3 |
+| §2 «Результаты и лог»: запись отличается от команды и связана с породившей | `entry_type`, `command_id`, `event_id`, `caused_by_event`, §6.4 |
+| §2 «Результаты и лог»: успех источника и отказ получателя — разные записи | §6.4 |
+| §3 «Пример»: `order`/`company`, `customer`/`orders`, `submit`/`confirm`/`return`, `customer_changed` | §2–§4 |
+| §4 «Проверки»: отказ → успех после изменения связанного; событие меняет получателя; нет событий при отказе; отказ доставки; трассировка по логу | §9, §10 (T1–T17) |
+| 3-1-1: классы, наследование, роли, ДНФ, `default`/`null`, журнал | §8, §10 (T18) |
 
 ---
 
-## 10. Границы реализации и принятые решения
+## 12. Границы реализации и принятые решения
 
-1. **Только наследование.** Составность, пути `состав.параметр`, `quantity_min`/`quantity_max` и агрегаторы не реализуются (§2.2 задания: «при выборе наследования без составности пути и агрегаторы не требуются»). Если в конфигурации встретится `aggregate` или путь с точкой, загрузчик обязан выдать **понятную ошибку** `ConfigurationException`, а не молча применить другой алгоритм (§2.1).
-2. **Конечных состояний нет** — так на рис. 1: `allowed` и `forbidden` имеют исходящие переходы подтверждения. Результат процесса — одно из этих состояний. Правило «из конечного состояния действия не выполняются» реализуется общим кодом (`State.final`) и в этой конфигурации не активируется.
-3. **Строки вместо булевых значений.** Типы параметров ограничены `integer|decimal|string` (§2.1), поэтому признаки заданы строками `"yes"`/`"no"`. Значения **обязательно заключать в кавычки**: в YAML 1.1 (`no`, `yes`, `on`, `off`) без кавычек превращаются в булевы.
-4. **Диапазон `mass` у подкласса — 250, а не 1000.** Это осознанная демонстрация переопределения: объект `cmp-heavy` (320 кг) проходит проверку для `item`, но не проходит для `component`.
-5. **`allow` и `forbid` — дополнения по де Моргану**, поэтому неоднозначности нет; механизм её обнаружения всё равно реализуется и покрывается отдельным (необязательным) тестом.
-6. **Порядок диагностики** зафиксирован в §5.4 для воспроизводимости тестов; задание порядок не регламентирует.
-7. **Журнал** перезаписывается при старте приложения; восстановление процессов из журнала не выполняется (§2.4).
-8. **Сценарий демонстрации — данные** (`config/demo.yaml`), а не код: в `Main` нет идентификаторов варианта.
-9. **Без сторонних логгеров** (SLF4J/Logback): журнал — собственная реализация `AuditLog` на Jackson.
+1. **Составность 3-1-1 не реализуется.** Пути `состав.параметр` и `quantity_*` по-прежнему запрещены; поле `aggregate` разрешено **только** у предиката связанного процесса (`process:`). Это разные механизмы с разными правилами пустого набора.
+2. **Связи не являются параметрами** и не описываются в `classes.yaml`: они задаются у готовых объектов, чтобы один шаблон работал с заказами разных заказчиков.
+3. **Связи направленные и несимметричные.** Обратная связь создаётся только явной записью; состав обратной связи может быть уже прямого (`order-multi` и `order-quick` → две фирмы, у фирм — по одному заказу).
+4. **`lastActionId` меняется только успешным пользовательским действием.** `start`, отказ, ошибка и обработка события его не меняют; поэтому решение нельзя «подделать» событием.
+5. **Проверка `emit`-связей — до мутации, доставка — после.** Отсюда два разных класса отказов: отказ команды (нет событий) и отказ доставки (источник уже изменён).
+6. **Доставка синхронная и однопоточная.** Очередь — `ArrayDeque` в памяти; внешний брокер, таймеры, повторная доставка и восстановление после перезапуска не реализуются.
+7. **Предел доставки 1000 сообщений на команду** — защита от цикла конфигурации; превышение фиксируется как `error`.
+8. **Событие не является командой.** Оно не имеет пользователя, не проверяет роли и не может быть подано извне.
+9. **Два агрегатора реализованы**, оба используются в конфигурации (`all` — обычный порядок, `any` — ускоренный для малых сумм). Неизвестное имя агрегатора — ошибка загрузки, а не подмена алгоритма.
+10. **Журнал расширен, но совместим:** семь полей 3-1-1 сохранены по именам и порядку; новые поля добавлены в конец записи команды. Записи событий имеют собственный набор полей и `entry_type: "event"`.
+11. **Шаблоны обнаруживаются по маске `process*.yaml`**, по одному шаблону на файл; правило «не более одного шаблона на класс» проверяется на уровне каталога.
+12. **Расширения примера** (`cancel`, `cancelled`, `order_cancelled`, обработчик `order_cancelled` у фирмы) добавлены, чтобы показать обязательные проверки: отсутствие `emit`-связи, отказ доставки незапущенному получателю, цепочку событий через FIFO. Переходы рис. 3 задания воспроизведены без изменений.
+13. **Порядок диагностики** зафиксирован в §5.8 для воспроизводимости тестов; задание порядок не регламентирует.
+14. **Без сторонних логгеров** (SLF4J/Logback): журнал — собственная реализация `AuditLog` на Jackson.
