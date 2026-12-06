@@ -163,7 +163,7 @@ class MainRouteTest {
             assertNotNull(harness.lastEntry(), "каждая команда пишет запись журнала");
         }
 
-        assertEquals(commands.size(), harness.log().size(), "одна запись журнала на команду");
+        assertEquals(commands.size(), harness.commandEntries().size(), "одна запись команды на команду");
         assertEquals("allowed", harness.state("cmp-1"), "основной маршрут дошёл до allowed");
         assertEquals("permission", harness.state("cmp-custom"),
                 "второй маршрут прошёл allowed и подтверждён обратно в permission");

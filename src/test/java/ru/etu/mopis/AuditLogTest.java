@@ -169,10 +169,22 @@ class AuditLogTest {
         assertEquals("editing", rejectedEntry.get("state_after").asText());
         assertFalse(rejectedEntry.get("reason").asText().isBlank());
 
-        // Порядок полей фиксирован спецификацией §5.5.
+        // Порядок полей: семь полей 3-1-1 сохранены, новые три добавлены в конец (§6.2).
         Iterator<String> names = mapper.readTree(lines.get(1)).fieldNames();
         assertEquals(REQUIRED_FIELDS, java.util.stream.StreamSupport
-                .stream(((Iterable<String>) () -> names).spliterator(), false).toList());
+                .stream(((Iterable<String>) () -> names).spliterator(), false)
+                .limit(REQUIRED_FIELDS.size()).toList());
+        assertEquals(List.of("command", "user", "object", "state_before", "state_after",
+                        "result", "reason", "entry_type", "command_id", "emitted_events"),
+                fieldNames(mapper.readTree(lines.get(1))),
+                "новые поля entry_type/command_id/emitted_events добавлены после прежних семи");
+    }
+
+    private static List<String> fieldNames(JsonNode node) {
+        Iterator<String> names = node.fieldNames();
+        return java.util.stream.StreamSupport
+                .stream(((Iterable<String>) () -> names).spliterator(), false)
+                .toList();
     }
 
     @Test
@@ -185,7 +197,8 @@ class AuditLogTest {
         for (CommandMessage command : commands) {
             harness.send(command);
         }
-        assertEquals(commands.size(), log.size());
+        assertEquals(commands.size(), harness.commandEntries().size(),
+                "ровно одна запись команды на каждую команду сценария");
 
         long accepted = log.entries().stream()
                 .filter(entry -> entry.result() == CommandOutcome.ACCEPTED).count();
@@ -194,9 +207,6 @@ class AuditLogTest {
         assertEquals(log.size(), accepted + rejected, "других исходов в сценарии нет");
 
         for (AuditEntry entry : log.entries()) {
-            assertNotNull(entry.commandType(), "тип команды всегда известен");
-            assertNotNull(entry.userId());
-            assertNotNull(entry.objectId());
             assertNotNull(entry.result());
             if (entry.result() != CommandOutcome.ACCEPTED) {
                 assertFalse(entry.reason() == null || entry.reason().isBlank(),
@@ -204,6 +214,12 @@ class AuditLogTest {
                 assertEquals(entry.stateBefore(), entry.stateAfter(),
                         "отказ не меняет состояние: " + entry);
             }
+        }
+
+        for (AuditEntry entry : harness.commandEntries()) {
+            assertNotNull(entry.commandType(), "тип команды всегда известен");
+            assertNotNull(entry.userId());
+            assertNotNull(entry.objectId());
         }
     }
 

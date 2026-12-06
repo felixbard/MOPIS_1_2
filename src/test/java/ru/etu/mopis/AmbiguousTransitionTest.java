@@ -9,8 +9,6 @@ import static ru.etu.mopis.support.TestHarness.assertAccepted;
 import static ru.etu.mopis.support.TestHarness.assertRejected;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 
 import org.junit.jupiter.api.DisplayName;
@@ -63,7 +61,7 @@ class AmbiguousTransitionTest {
     @DisplayName("Правило переходов остаётся данным: новый переход из YAML начинает работать")
     void newTransitionComesFromConfiguration() throws IOException {
         // Добавляем в шаблон действие и переход declared → requirements, которых нет в штатной конфигурации.
-        String process = Files.readString(TestHarness.CONFIG_DIR.resolve("process.yaml"), StandardCharsets.UTF_8)
+        String process = TestHarness.read(TestHarness.CONFIG_DIR.resolve("process.yaml"))
                 .replace("  - id: declare\n", "  - id: fast_track\n    title: Ускоренный маршрут\n  - id: declare\n")
                 .replace("transitions:\n", """
                         transitions:
@@ -87,7 +85,7 @@ class AmbiguousTransitionTest {
     @Test
     @DisplayName("Агрегатор в конфигурации — понятная ошибка, а не подмена алгоритма")
     void aggregateIsRejectedWithClearError() throws IOException {
-        String process = Files.readString(TestHarness.CONFIG_DIR.resolve("process.yaml"), StandardCharsets.UTF_8)
+        String process = TestHarness.read(TestHarness.CONFIG_DIR.resolve("process.yaml"))
                 .replace("    parameter: suppliers_count\n",
                         "    parameter: suppliers_count\n    aggregate: all\n");
         Path dir = configDirWithProcessYaml(process);
@@ -100,7 +98,7 @@ class AmbiguousTransitionTest {
     @Test
     @DisplayName("Путь 'состав.параметр' не поддерживается и даёт понятную ошибку")
     void dottedPathIsRejected() throws IOException {
-        String process = Files.readString(TestHarness.CONFIG_DIR.resolve("process.yaml"), StandardCharsets.UTF_8)
+        String process = TestHarness.read(TestHarness.CONFIG_DIR.resolve("process.yaml"))
                 .replace("parameter: suppliers_count", "parameter: suppliers.count");
         Path dir = configDirWithProcessYaml(process);
         ConfigurationException error = assertThrows(ConfigurationException.class,
@@ -112,7 +110,7 @@ class AmbiguousTransitionTest {
     @Test
     @DisplayName("Условие с неизвестным предикатом не загружается")
     void unknownPredicateIsRejected() throws IOException {
-        String process = Files.readString(TestHarness.CONFIG_DIR.resolve("process.yaml"), StandardCharsets.UTF_8)
+        String process = TestHarness.read(TestHarness.CONFIG_DIR.resolve("process.yaml"))
                 .replace("[designation_filled, mass_in_range]", "[designation_filled, no_such_predicate]");
         Path dir = configDirWithProcessYaml(process);
         ConfigurationException error = assertThrows(ConfigurationException.class,
@@ -126,7 +124,7 @@ class AmbiguousTransitionTest {
     void typeChangeOnOverrideIsRejected() throws IOException {
         Path dir = tempDir.resolve("bad_classes");
         TestHarness.copyStandardConfig(dir);
-        String classes = Files.readString(dir.resolve("classes.yaml"), StandardCharsets.UTF_8);
+        String classes = TestHarness.read(dir.resolve("classes.yaml"));
         // Меняем тип только у переопределённого mass подкласса component (после маркера переопределения).
         int marker = classes.indexOf("# переопределение");
         String head = classes.substring(0, marker);
@@ -142,7 +140,7 @@ class AmbiguousTransitionTest {
     @Test
     @DisplayName("Одно начальное состояние обязательно")
     void exactlyOneInitialStateRequired() throws IOException {
-        String process = Files.readString(TestHarness.CONFIG_DIR.resolve("process.yaml"), StandardCharsets.UTF_8)
+        String process = TestHarness.read(TestHarness.CONFIG_DIR.resolve("process.yaml"))
                 .replace("    initial: true\n", "");
         Path dir = configDirWithProcessYaml(process);
         ConfigurationException error = assertThrows(ConfigurationException.class,
@@ -195,7 +193,7 @@ class AmbiguousTransitionTest {
 
     private static String processWithDuplicatedSubmit() throws IOException {
         // Дублируем переход editing→review_kb с тем же условием: оба истинны одновременно.
-        String base = Files.readString(TestHarness.CONFIG_DIR.resolve("process.yaml"), StandardCharsets.UTF_8);
+        String base = TestHarness.read(TestHarness.CONFIG_DIR.resolve("process.yaml"));
         String duplicate = """
                   - from: editing
                     action: submit

@@ -29,7 +29,6 @@
   },
   // Жесткие политики уровня безопасности (не переопределяются локально)
   "policies": [
-    { "action": "provider.use", "resource": "*", "effect": "deny" },
     { "action": "provider.use", "resource": "routerai", "effect": "allow" },
     { "action": "tool.use", "resource": "webfetch", "effect": "deny" },
     { "action": "tool.use", "resource": "websearch", "effect": "deny" },

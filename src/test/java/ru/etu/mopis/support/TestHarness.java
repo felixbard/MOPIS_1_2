@@ -17,6 +17,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 
 import ru.etu.mopis.audit.AuditEntry;
+import ru.etu.mopis.audit.CommandEntry;
+import ru.etu.mopis.audit.EventEntry;
 import ru.etu.mopis.audit.MemoryLog;
 import ru.etu.mopis.command.CommandMessage;
 import ru.etu.mopis.command.CommandResult;
@@ -26,6 +28,7 @@ import ru.etu.mopis.config.ConfigurationLoader;
 import ru.etu.mopis.error.CommandOutcome;
 import ru.etu.mopis.expr.EvalContext;
 import ru.etu.mopis.fsm.ProcessEngine;
+import ru.etu.mopis.fsm.ProcessInstance;
 
 /**
  * Общая обвязка тестов: загрузка настоящей конфигурации варианта 1 из {@code config/},
@@ -44,6 +47,10 @@ public final class TestHarness {
 
     private static final List<String> CONFIG_FILES =
             List.of("classes.yaml", "objects.yaml", "users.yaml", "process.yaml");
+
+    /** Шаблоны взаимодействующих процессов 3-1-2 (заказ и проверка заказчика). */
+    private static final List<String> INTERACTION_FILES =
+            List.of("process_order.yaml", "process_company.yaml");
 
     private final ApplicationModel model;
     private final ProcessEngine engine;
@@ -98,8 +105,46 @@ public final class TestHarness {
         return engine.stateOf(objectId);
     }
 
+    /** Идентификатор последнего успешного пользовательского действия или {@code null}. */
+    public String lastAction(String objectId) {
+        return engine.instanceOf(objectId).map(ProcessInstance::lastActionId).orElse(null);
+    }
+
     public List<AuditEntry> entries() {
         return log.entries();
+    }
+
+    /** Записи обработанных пользовательских команд в порядке поступления. */
+    public List<CommandEntry> commandEntries() {
+        return entries().stream()
+                .filter(CommandEntry.class::isInstance)
+                .map(CommandEntry.class::cast)
+                .toList();
+    }
+
+    /** Записи попыток доставки событий в порядке обработки очереди. */
+    public List<EventEntry> eventEntries() {
+        return entries().stream()
+                .filter(EventEntry.class::isInstance)
+                .map(EventEntry.class::cast)
+                .toList();
+    }
+
+    /** Все записи журнала, входящие в цепочку указанной команды. */
+    public List<AuditEntry> chainOf(String commandId) {
+        return entries().stream()
+                .filter(entry -> commandId.equals(correlationIdOf(entry)))
+                .toList();
+    }
+
+    private static String correlationIdOf(AuditEntry entry) {
+        if (entry instanceof CommandEntry command) {
+            return command.commandId();
+        }
+        if (entry instanceof EventEntry event) {
+            return event.commandId();
+        }
+        return null;
     }
 
     public AuditEntry lastEntry() {
@@ -180,6 +225,35 @@ public final class TestHarness {
             Files.createDirectories(parent);
         }
         Files.writeString(file, content, StandardCharsets.UTF_8);
+    }
+
+    /** Файл конфигурации с нормализованными переводами строк: тесты не зависят от CRLF. */
+    public static String read(Path file) throws IOException {
+        return Files.readString(file, StandardCharsets.UTF_8).replace("\r\n", "\n");
+    }
+
+    /** Копирует штатную конфигурацию и добавляет шаблоны взаимодействующих процессов. */
+    public static Path copyInteractionConfig(Path target) throws IOException {
+        copyStandardConfig(target);
+        for (String file : INTERACTION_FILES) {
+            Files.copy(CONFIG_DIR.resolve(file), target.resolve(file),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+        return target;
+    }
+
+    /** Заменяет фрагмент YAML-файла с нормализацией переводов строк. */
+    public static void patch(Path file, String oldText, String newText) throws IOException {
+        String content = read(file);
+        if (!content.contains(oldText)) {
+            throw new IllegalStateException(file + ": не найден фрагмент для замены:\n" + oldText);
+        }
+        write(file, content.replace(oldText, newText));
+    }
+
+    /** Дописывает фрагмент в конец YAML-файла (например, новый объект в objects.yaml). */
+    public static void append(Path file, String block) throws IOException {
+        write(file, read(file) + block);
     }
 
     /** Сценарий демонстрации {@code config/demo.yaml}, прочитанный как список команд. */
